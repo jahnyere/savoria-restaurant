@@ -264,10 +264,16 @@ function sub() {
 
 const dlg = (id) => $(id);
 document.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
-const rows = () => { $('#its').insertAdjacentHTML('beforeend', '<div class="r3"><input placeholder="Item" aria-label="Item" maxlength="60"><input type="number" min="1" value="1" aria-label="Quantity"><input type="number" min="0" placeholder="₦ each" aria-label="Price each"></div>'); };
+const rows = () => { $('#its').insertAdjacentHTML('beforeend', '<div class="r3"><input placeholder="Item" aria-label="Item" maxlength="60"><input type="number" min="1" value="1" aria-label="Quantity"><input type="number" min="0" placeholder="₦ each" aria-label="Price each"><button type="button" class="rm" aria-label="Remove item">✕</button></div>'); };
 const sum = () => [...$('#its').children].reduce((t, r) => { const i = r.querySelectorAll('input'); return t + (Math.round(+i[1].value) || 0) * (Math.round(+i[2].value) || 0); }, 0);
 $('#its').addEventListener('input', () => $('#tt').textContent = N(sum()));
 $('#ai').addEventListener('click', rows);
+$('#its').addEventListener('click', (e) => {
+  const b = e.target.closest('.rm'); if (!b) return;
+  if ($('#its').children.length > 1) b.parentElement.remove();
+  else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
+  $('#tt').textContent = N(sum());
+});
 $('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#its').innerHTML = ''; rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
 $('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
 $('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
@@ -283,6 +289,7 @@ const save = (id, err, fn) => $(id).addEventListener('submit', async (e) => {
 save('#f-s', '#e-s', async (f) => {
   const items = [...$('#its').children].map((r) => { const i = r.querySelectorAll('input'); return { name: i[0].value.trim(), qty: Math.round(+i[1].value), price: Math.round(+i[2].value) }; }).filter((x) => x.name);
   if (!items.length || items.some((x) => !(x.qty > 0) || !(x.price >= 0))) throw new Error('Add at least one item with quantity and price.');
+  if (items.reduce((t, x) => t + x.qty * x.price, 0) <= 0) throw new Error('The total is ₦0. Enter a price for each item.');
   await addDoc(col('orders'), {
     no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
     pay: f.p, method: f.p === 'paid' ? f.m : '', status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: 'main', by: ME.uid, at: serverTimestamp()

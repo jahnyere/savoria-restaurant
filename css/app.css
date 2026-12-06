@@ -76,9 +76,10 @@ th{text-align:left;color:var(--mute);font-weight:500;padding:.4rem .5rem;border-
 .acts{display:flex;gap:.5rem;flex-wrap:wrap}.acts .btn{width:auto;padding:.5rem .9rem}
 dialog{border:0;border-radius:14px;padding:1.2rem;width:min(440px,calc(100vw - 1.5rem));max-height:92vh;overflow:auto;background:var(--cream);color:var(--ink)}
 dialog::backdrop{background:rgba(14,38,31,.55)}dialog form{width:100%}dialog h2{font-size:1.4rem}
-.r3{display:grid;grid-template-columns:2fr 1fr 1.2fr;gap:.4rem}.r3 input{min-width:0;padding:.55rem}
+.r3{display:grid;grid-template-columns:2fr 1fr 1.2fr auto;gap:.4rem;align-items:center}.r3 input{min-width:0;padding:.55rem}
 .tot{font:500 1.3rem Fraunces,Georgia,serif;text-align:right}.dacts{display:flex;gap:.5rem}
 select{font:inherit;padding:.45rem .6rem;border:1px solid #cdbb9d;border-radius:8px;background:#fff}
 .sm{font:inherit;font-size:.8rem;padding:.2rem .6rem;border:1px solid #cdbb9d;border-radius:99px;background:#fff;cursor:pointer}
 .unpaid{background:#F6DDD2;color:#7A2F12}.paid{background:#DDEFE3;color:#1D5A37}
 .toast{position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:var(--deep);color:#fff;padding:.6rem 1rem;border-radius:10px;z-index:99;font-size:.9rem}
+.rm{font:inherit;border:1px solid #cdbb9d;background:#fff;color:#8A1F18;border-radius:8px;width:34px;height:34px;cursor:pointer}.rm:hover{background:#F5DAD8}
