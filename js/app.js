@@ -264,17 +264,34 @@ function sub() {
 
 const dlg = (id) => $(id);
 document.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
-const rows = () => { $('#its').insertAdjacentHTML('beforeend', '<div class="r3"><input placeholder="Item" aria-label="Item" maxlength="60"><input type="number" min="1" value="1" aria-label="Quantity"><input type="number" min="0" placeholder="₦ each" aria-label="Price each"><button type="button" class="rm" aria-label="Remove item">✕</button></div>'); };
+const rows = (n = '', q = 1, p = '', lock = false) => {
+  const d = document.createElement('div'); d.className = 'r3';
+  d.innerHTML = '<input placeholder="Item" aria-label="Item" maxlength="60"><input type="number" min="1" aria-label="Quantity"><input type="number" min="0" placeholder="₦ each" aria-label="Price each"><button type="button" class="rm" aria-label="Remove item">✕</button>';
+  const i = d.querySelectorAll('input'); i[0].value = n; i[1].value = q; i[2].value = p;
+  if (lock) { i[0].readOnly = true; if (!CAN.money) i[2].readOnly = true; }
+  $('#its').append(d);
+};
+let MENU = [];
+const live = () => MENU.filter((m) => m.active !== false);
+const grid = () => { $('#mg').innerHTML = live().map((m) => `<button type="button" class="mi" data-m="${m.id}">${esc(m.name)}<small>${N(m.price)}</small></button>`).join(''); $('#mg').hidden = !live().length; };
+$('#mg').addEventListener('click', (e) => {
+  const b = e.target.closest('.mi'), m = b && MENU.find((x) => x.id === b.dataset.m); if (!m) return;
+  const r = [...$('#its').children].find((r) => { const i = r.querySelectorAll('input'); return i[0].readOnly && i[0].value === m.name; });
+  if (r) { const q = r.querySelectorAll('input')[1]; q.value = +q.value + 1; }
+  else { const em = [...$('#its').children].find((r) => !r.querySelector('input').value.trim()); if (em) em.remove(); rows(m.name, 1, m.price, true); }
+  $('#tt').textContent = N(sum());
+});
+const menuList = () => { $('#ml').innerHTML = MENU.length ? MENU.map((m) => `<div class="ml"><span>${esc(m.name)} <b>${N(m.price)}</b>${m.active === false ? ' <span class="b low">Hidden</span>' : ''}</span><span><button type="button" class="sm" data-e="${m.id}">Edit</button> <button type="button" class="sm" data-h="${m.id}">${m.active === false ? 'Show' : 'Hide'}</button></span></div>`).join('') : '<p class="foot">No dishes yet. Add your first one below.</p>'; };
 const sum = () => [...$('#its').children].reduce((t, r) => { const i = r.querySelectorAll('input'); return t + (Math.round(+i[1].value) || 0) * (Math.round(+i[2].value) || 0); }, 0);
 $('#its').addEventListener('input', () => $('#tt').textContent = N(sum()));
-$('#ai').addEventListener('click', rows);
+$('#ai').addEventListener('click', () => rows());
 $('#its').addEventListener('click', (e) => {
   const b = e.target.closest('.rm'); if (!b) return;
   if ($('#its').children.length > 1) b.parentElement.remove();
   else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
   $('#tt').textContent = N(sum());
 });
-$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#its').innerHTML = ''; rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
+$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
 $('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
 $('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
 
@@ -311,6 +328,22 @@ $('#sk').addEventListener('click', (e) => {
   if (v !== null && v.trim() !== '' && +v >= 0) updateDoc(doc(col('stock'), id), { qty: +v });
 });
 
+$('#bm').addEventListener('click', (e) => { e.preventDefault(); $('#f-m').reset(); $('#e-m').textContent = ''; menuList(); sd.classList.remove('open'); dlg('#d-m').showModal(); });
+$('#ml').addEventListener('click', (e) => {
+  const t = e.target, F = $('#f-m');
+  if (t.dataset.e) { const m = MENU.find((x) => x.id === t.dataset.e); F.i.value = m.id; F.n.value = m.name; F.p.value = m.price; F.n.focus(); }
+  if (t.dataset.h) { const m = MENU.find((x) => x.id === t.dataset.h); updateDoc(doc(col('menu'), m.id), { active: m.active === false }).catch(() => toast('Not allowed for your role.')); }
+});
+$('#f-m').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), p = Math.round(+f.p);
+  if (!f.n.trim() || !(p > 0)) { $('#e-m').textContent = 'Enter a dish name and a price above ₦0.'; return; }
+  try {
+    const d = { name: f.n.trim(), price: p };
+    if (f.i) await updateDoc(doc(col('menu'), f.i), d); else await addDoc(col('menu'), { ...d, active: true, branch: 'main' });
+    e.target.reset(); $('#e-m').textContent = ''; toast('Saved');
+  } catch (x) { console.error(x); $('#e-m').textContent = 'Could not save. Try again.'; }
+});
+
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -326,5 +359,6 @@ onAuthStateChanged(auth, async (u) => {
   $('#who').textContent = (u.email || u.displayName || 'Signed in') + ' · ' + r;
   $('#dt').textContent = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   onSnapshot(col('stock'), (s) => { STOCK = s.docs.map((d) => ({ id: d.id, ...d.data() })); body(); }, console.error);
+  onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
   sub();
 });

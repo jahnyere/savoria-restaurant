@@ -30,7 +30,7 @@
 <a class="on" href="dashboard.html" aria-current="page">Dashboard</a>
 <span class="soon">Orders</span>
 <span class="soon">Deliveries</span>
-<span class="soon">Menu and prices</span>
+<a href="#" id="bm" data-mgr hidden>Menu and prices</a>
 <span class="soon">Stock</span>
 <span class="soon">Suppliers and purchases</span>
 <span class="soon">Expenses</span>
@@ -135,6 +135,7 @@
 <dialog id="d-s"><form method="dialog" id="f-s"><h2>New sale</h2>
 <label>Customer (optional)<input name="c" maxlength="60"></label>
 <label>Type<select name="t"><option value="dine-in">Dine-in</option><option value="walk-in">Walk-in</option><option value="delivery">Delivery</option><option value="pickup">Pickup</option></select></label>
+<div class="mg" id="mg" hidden></div>
 <div id="its"></div><button type="button" class="btn o" id="ai">+ Add item</button>
 <div class="tot" id="tt">₦0</div>
 <label>Payment<select name="p"><option value="paid">Paid</option><option value="unpaid">Not paid yet</option></select></label>
@@ -151,6 +152,12 @@
 <label>Quantity in store<input name="q" type="number" min="0" step="any" required></label>
 <label>Reorder when at or below<input name="r" type="number" min="0" step="any" required></label>
 <p class="msg" id="e-k"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save item</button></div></form></dialog>
+<dialog id="d-m"><form method="dialog" id="f-m"><h2>Menu and prices</h2>
+<div id="ml"></div>
+<input type="hidden" name="i">
+<label>Dish name<input name="n" maxlength="60"></label>
+<label>Price (₦)<input name="p" type="number" min="1" step="1" inputmode="numeric"></label>
+<p class="msg" id="e-m"></p><div class="dacts"><button class="btn o" type="button" data-x>Close</button><button class="btn">Save dish</button></div></form></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
