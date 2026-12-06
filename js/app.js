@@ -1,5 +1,7 @@
 
-import { auth } from "./firebase.js";
+import { auth, db } from "./firebase.js";
+import { collection, doc, getDoc, addDoc, updateDoc, onSnapshot, query, where, orderBy, limit, Timestamp, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const $ = (s) => document.querySelector(s),
@@ -16,7 +18,10 @@ const n0 = new Date(),
 const mon = (d) => add(d, -((d.getDay() + 6) % 7));
 
 // Records come from the database in the next step. Until then everything is empty.
-const ORDERS = [], SPEND = [], STOCK = [], PAYMENTS = [];
+let ORDERS = [], SPEND = [], STOCK = [], RID = null, ME = null, CAN = {}, unsubs = [];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const col = (n) => collection(db, "restaurants", RID, n);
+const toast = (t) => { const e = document.createElement("div"); e.className = "toast"; e.textContent = t; document.body.append(e); setTimeout(() => e.remove(), 2500); };
 
 const PR = [
   ['Today', () => [TD, TD]],
@@ -59,7 +64,7 @@ function kp() {
   const to = new Date(cur[1].getFullYear(), cur[1].getMonth(), cur[1].getDate() + 1);
 
   const inr = (x) => x.at >= from && x.at < to;
-  const O = ORDERS.filter(inr);
+  const O = ORDERS.filter(inr).filter((x) => x.status !== 'cancel');
 
   const s = O.reduce((t, x) => t + x.total, 0);
   const o = SPEND.filter(inr).reduce((t, x) => t + x.amount, 0);
@@ -69,32 +74,43 @@ function kp() {
 
   $('#k').innerHTML =
     row('Sales', N(s), n ? 'Money in from orders' : 'No sales in this period') +
-    row('Money out', N(o), o ? 'Purchases and expenses' : 'Nothing recorded') +
-    row('Estimated profit', N(s - o), s ? Math.round((s - o) / s * 100) + '% of sales' : 'Needs sales first') +
+    (CAN.money ? row('Money out', N(o), o ? 'Purchases and expenses' : 'Nothing recorded') +
+    row('Estimated profit', N(s - o), s ? Math.round((s - o) / s * 100) + '% of sales' : 'Needs sales first') : '') +
     row('Orders', n, n ? 'Average ' + N(Math.round(s / n)) + ' per order' : 'No orders yet');
 }
 
-const empty = (m) => `<p class="foot">${m}</p>`;
+const STS = [['pending','Pending'],['prep','Preparing'],['out','Out for delivery'],['done','Completed'],['cancel','Cancelled']];
+const ST = Object.fromEntries(STS);
+const hm = (d) => d.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-digit' });
 
 function body() {
   const low = STOCK.filter((s) => s.qty <= s.reorder).length;
   const pend = ORDERS.filter((o) => o.status === 'pending').length;
-
+  const UP = ORDERS.filter((o) => o.pay === 'unpaid' && o.status !== 'cancel'), unp = UP.length, unpAmt = UP.reduce((t, o) => t + o.total, 0);
   const c = [
     pend && pend + ' orders waiting for confirmation',
+    unp && unp + ' unpaid orders (' + N(unpAmt) + ')',
     low && low + ' items low or out of stock'
   ].filter(Boolean);
-
   $('#ch').innerHTML = c.length
     ? c.map((t) => `<span class="chip">${t}</span>`).join('')
     : '<span class="chip" style="border-left-color:#1D5A37">Nothing needs attention</span>';
 
-  $('#ot').innerHTML = ORDERS.length
-    ? ''
-    : '<tr><td colspan="6">' + empty('No transactions yet. Orders will appear here once you record a sale.') + '</td></tr>';
+  $('#ot').innerHTML = ORDERS.length ? ORDERS.slice(0, 50).map((o) => `<tr>
+    <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small></td><td>${esc(o.customer || 'Walk-in')}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
+    <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
+    <td><select data-st="${o.id}" aria-label="Order status">${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')
+    : '<tr><td colspan="6"><p class="foot">No transactions in this period. Tap “New sale” to record one.</p></td></tr>';
 
-  $('#sk').innerHTML = STOCK.length ? '' : empty('No stock items yet.');
-  $('#py').innerHTML = PAYMENTS.length ? '' : empty('No payments recorded yet.');
+  $('#sk').innerHTML = STOCK.length ? STOCK.map((s) => {
+    const pct = Math.min(100, s.reorder ? Math.round(s.qty / (s.reorder * 3) * 100) : 100), lo = s.qty <= s.reorder;
+    return `<div><p><span>${esc(s.name)}</span><span><b>${s.qty} ${esc(s.unit)}</b> ${s.qty <= 0 ? '<span class="b out">Out</span>' : lo ? '<span class="b low">Low</span>' : ''}${CAN.money ? ` <button class="sm" data-q="${s.id}">Update</button>` : ''}</span></p><div class="bar"><i class="${lo ? 'w' : ''}" style="width:${pct}%"></i></div></div>`;
+  }).join('') : '<p class="foot">No stock items yet.</p>';
+
+  const by = {};
+  ORDERS.filter((o) => o.pay === 'paid' && o.status !== 'cancel').forEach((o) => by[o.method] = (by[o.method] || 0) + o.total);
+  const tot = Object.values(by).reduce((t, x) => t + x, 0);
+  $('#py').innerHTML = tot ? Object.entries(by).map(([m, v]) => `<div><p><span>${esc(m)}</span><b>${N(v)}</b></p><div class="bar"><i style="width:${Math.round(v / tot * 100)}%"></i></div></div>`).join('') : '<p class="foot">No payments in this period.</p>';
 }
 
 function draw() {
@@ -155,7 +171,7 @@ $('#cn').addEventListener('click', () => open(false));
 
 $('#ap').addEventListener('click', () => {
   cur = [a, b || a];
-  kp();
+  sub();
   open(false);
 });
 
@@ -231,22 +247,77 @@ bg.addEventListener('click', () => {
   bg.setAttribute('aria-expanded', o);
 });
 
-// Firebase authentication and dashboard protection.
-onAuthStateChanged(auth, (u) => {
-  if (!u) return go();
+// Live data for the selected date range.
+function sub() {
+  unsubs.forEach((u) => u()); unsubs = [];
+  const f = new Date(cur[0].getFullYear(), cur[0].getMonth(), cur[0].getDate()), t = new Date(cur[1].getFullYear(), cur[1].getMonth(), cur[1].getDate() + 1);
+  const rng = [where('at', '>=', Timestamp.fromDate(f)), where('at', '<', Timestamp.fromDate(t)), orderBy('at', 'desc'), limit(500)];
+  const fail = (e) => { console.error(e); toast('Could not load some data.'); };
+  unsubs.push(onSnapshot(query(col('orders'), ...rng), (s) => {
+    ORDERS = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); kp(); body();
+  }, fail));
+  if (CAN.money) unsubs.push(onSnapshot(query(col('expenses'), ...rng), (s) => {
+    SPEND = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); kp();
+  }, fail));
+  kp(); body();
+}
 
-  // Reveal the dashboard only after Firebase confirms authentication.
-  document.body.classList.remove('auth-checking');
+const dlg = (id) => $(id);
+document.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+const rows = () => { $('#its').insertAdjacentHTML('beforeend', '<div class="r3"><input placeholder="Item" aria-label="Item" maxlength="60"><input type="number" min="1" value="1" aria-label="Quantity"><input type="number" min="0" placeholder="₦ each" aria-label="Price each"></div>'); };
+const sum = () => [...$('#its').children].reduce((t, r) => { const i = r.querySelectorAll('input'); return t + (Math.round(+i[1].value) || 0) * (Math.round(+i[2].value) || 0); }, 0);
+$('#its').addEventListener('input', () => $('#tt').textContent = N(sum()));
+$('#ai').addEventListener('click', rows);
+$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#its').innerHTML = ''; rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
+$('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
+$('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
 
-  $('#who').textContent = u.email || u.displayName || 'Signed in';
+const save = (id, err, fn) => $(id).addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = e.submitter, fd = Object.fromEntries(new FormData(e.target));
+  try { btn.disabled = true; await fn(fd); e.target.closest('dialog').close(); toast('Saved'); }
+  catch (x) { console.error(x); $(err).textContent = x.message || 'Could not save. Try again.'; }
+  btn.disabled = false;
+});
 
-  $('#dt').textContent = new Date().toLocaleDateString('en-NG', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric'
+save('#f-s', '#e-s', async (f) => {
+  const items = [...$('#its').children].map((r) => { const i = r.querySelectorAll('input'); return { name: i[0].value.trim(), qty: Math.round(+i[1].value), price: Math.round(+i[2].value) }; }).filter((x) => x.name);
+  if (!items.length || items.some((x) => !(x.qty > 0) || !(x.price >= 0))) throw new Error('Add at least one item with quantity and price.');
+  await addDoc(col('orders'), {
+    no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
+    pay: f.p, method: f.p === 'paid' ? f.m : '', status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: 'main', by: ME.uid, at: serverTimestamp()
   });
+});
+save('#f-x', '#e-x', async (f) => {
+  const a = Math.round(+f.a); if (!(a > 0)) throw new Error('Enter a valid amount.');
+  await addDoc(col('expenses'), { kind: f.k, supplier: f.s.trim(), item: f.i.trim(), amount: a, branch: 'main', by: ME.uid, at: serverTimestamp() });
+});
+save('#f-k', '#e-k', async (f) => {
+  await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, branch: 'main' });
+});
 
-  kp();
-  body();
+$('#ot').addEventListener('change', (e) => { const id = e.target.dataset.st; if (id) updateDoc(doc(col('orders'), id), { status: e.target.value }).catch(() => toast('Not allowed for your role.')); });
+$('#ot').addEventListener('click', (e) => { const id = e.target.dataset.pay; if (!id) return; const m = prompt('Paid by? Cash, Transfer, POS or Card', 'Cash'); if (m) updateDoc(doc(col('orders'), id), { pay: 'paid', method: m.trim().slice(0, 12) }).catch(() => toast('Not allowed for your role.')); });
+$('#sk').addEventListener('click', (e) => {
+  const id = e.target.dataset.q, s = STOCK.find((x) => x.id === id); if (!s) return;
+  const v = prompt('New quantity for ' + s.name + ' (' + s.unit + ')', s.qty);
+  if (v !== null && v.trim() !== '' && +v >= 0) updateDoc(doc(col('stock'), id), { qty: +v });
+});
+
+// Authentication, then check the owner has given this person access.
+onAuthStateChanged(auth, async (u) => {
+  if (!u) return go();
+  let p;
+  try { p = await getDoc(doc(db, 'users', u.uid)); } catch (e) { p = null; }
+  if (!p || !p.exists() || p.data().active === false) { await signOut(auth); return location.replace('login.html?denied=1'); }
+  ME = { uid: u.uid, ...p.data() }; RID = ME.rid;
+  const r = ME.role;
+  CAN = { money: ['owner', 'manager'].includes(r), sell: ['owner', 'manager', 'cashier', 'waiter'].includes(r) };
+  $('#bs').hidden = !CAN.sell;
+  document.querySelectorAll('[data-mgr]').forEach((x) => x.hidden = !CAN.money);
+  document.body.classList.remove('auth-checking');
+  $('#who').textContent = (u.email || u.displayName || 'Signed in') + ' · ' + r;
+  $('#dt').textContent = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  onSnapshot(col('stock'), (s) => { STOCK = s.docs.map((d) => ({ id: d.id, ...d.data() })); body(); }, console.error);
+  sub();
 });
