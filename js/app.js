@@ -99,7 +99,7 @@ function body() {
     : '<span class="chip" style="border-left-color:#1D5A37">Nothing needs attention</span>';
 
   $('#ot').innerHTML = ORDERS.length ? ORDERS.slice(0, 50).map((o) => `<tr>
-    <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small><br><button class="sm" data-rc="${o.id}">Receipt</button></td><td>${esc(o.customer || 'Walk-in')}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
+    <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small><br><button class="sm" data-rc="${o.id}">Receipt</button></td><td>${esc(o.customer || 'Walk-in')}${o.address ? '<br><small class="foot">' + esc(o.address) + '</small>' : ''}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
     <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>${o.ref ? '<br><small class="foot">Ref ' + esc(o.ref) + '</small>' : ''}` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
     <td><select data-st="${o.id}" aria-label="Order status"${CAN.edit ? '' : ' disabled'}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')
     : '<tr><td colspan="6"><p class="foot">No transactions in this period. Tap “New sale” to record one.</p></td></tr>';
@@ -296,8 +296,8 @@ $('#its').addEventListener('click', (e) => {
   else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
   $('#tt').textContent = N(sum());
 });
-$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#rfl').hidden = true; if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
-$('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#f-x').si.innerHTML = '<option value="">None</option>' + RK.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(nb(s.branch))}, ${esc(s.unit)})</option>`).join(''); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
+$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#rfl').hidden = true; tp(); if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
+$('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#stk').innerHTML = [...new Set(RK.map((s) => s.name))].map((n) => `<option value="${esc(n)}">`).join(''); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
 $('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
 
 const save = (id, err, fn) => $(id).addEventListener('submit', async (e) => {
@@ -312,6 +312,7 @@ save('#f-s', '#e-s', async (f) => {
   const items = [...$('#its').children].map((r) => { const i = r.querySelectorAll('input'); return { name: i[0].value.trim(), qty: Math.round(+i[1].value), price: Math.round(+i[2].value) }; }).filter((x) => x.name);
   if (!items.length || items.some((x) => !(x.qty > 0) || !(x.price >= 0))) throw new Error('Add at least one item with quantity and price.');
   if (items.reduce((t, x) => t + x.qty * x.price, 0) <= 0) throw new Error('The total is ₦0. Enter a price for each item.');
+  if (f.t === 'delivery' && !(f.ad || '').trim()) throw new Error('Enter the delivery address.');
   const br = f.b || BRANCHES[0], bt = writeBatch(db), ref = doc(col('orders')), need = {}, ded = [], paid = f.m !== 'unpaid';
   items.forEach((i) => { const m = MENU.find((x) => x.name === i.name); ((m && m.recipe) || []).forEach((r) => { const k = r.name.toLowerCase(); need[k] = (need[k] || 0) + r.qty * i.qty; }); });
   Object.entries(need).forEach(([k, q]) => {
@@ -319,7 +320,7 @@ save('#f-s', '#e-s', async (f) => {
     if (s) { ded.push({ s: s.id, q: qq }); bt.update(doc(col('stock'), s.id), { qty: increment(-qq) }); }
   });
   bt.set(ref, {
-    no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
+    no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), phone: (f.ph || '').trim(), address: (f.ad || '').trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
     pay: paid ? 'paid' : 'unpaid', method: paid ? f.m : '', ref: paid ? (f.rf || '').trim() : '', ded, restored: false,
     status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: br, by: ME.uid, at: serverTimestamp()
   });
@@ -329,7 +330,13 @@ save('#f-x', '#e-x', async (f) => {
   const a = Math.round(+f.a); if (!(a > 0)) throw new Error('Enter a valid amount.');
   const bt = writeBatch(db), q = +f.sq;
   bt.set(doc(col('expenses')), { kind: f.k, supplier: f.s.trim(), item: f.i.trim(), amount: a, branch: f.b || BRANCHES[0], by: ME.uid, at: serverTimestamp() });
-  if (f.si && q > 0) bt.update(doc(col('stock'), f.si), { qty: increment(q) });
+  const nm = (f.si || '').trim();
+  if (nm && !(q > 0)) throw new Error('Enter the quantity bought to add it to stock.');
+  if (nm) {
+    const sb = f.b || BRANCHES[0], s = RK.find((x) => nb(x.branch) === sb && x.name.trim().toLowerCase() === nm.toLowerCase());
+    if (s) bt.update(doc(col('stock'), s.id), { qty: increment(q) });
+    else bt.set(doc(col('stock')), { name: nm, unit: f.su, qty: q, reorder: +f.sr || 0, branch: sb });
+  }
   await bt.commit();
 });
 save('#f-k', '#e-k', async (f) => {
@@ -409,7 +416,7 @@ $('#f-t').addEventListener('submit', async (e) => {
 // Branches, settings and reports.
 const nb = (b) => (!b || b === 'main') ? BRANCHES[0] : b;
 const brOK = (o) => BSEL === 'all' || nb(o.branch) === BSEL;
-const applyBr = () => { ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); STOCK = RK.filter(brOK); kp(); body(); };
+const applyBr = () => { if ($('#d-d').open) dlv(); ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); STOCK = RK.filter(brOK); kp(); body(); };
 const applySettings = () => {
   CUR = REST.currency || '₦';
   const L = (REST.branches && REST.branches.length ? REST.branches : ['Main branch']).map((b) => typeof b === 'string' ? { name: b, location: '' } : b);
@@ -487,6 +494,26 @@ const rcpt = (o) => {
 };
 $('#pc').addEventListener('click', () => window.print());
 $('#pm2').addEventListener('change', (e) => { const need = !['Cash', 'unpaid'].includes(e.target.value); $('#rfl').hidden = !need; });
+
+const tp = () => { const t = $('#f-s').t.value; $('#dl-ph').hidden = !['delivery', 'pickup'].includes(t); $('#dl-ad').hidden = t !== 'delivery'; };
+$('#f-s').t.addEventListener('change', tp);
+const dlv = () => {
+  const fin = (o) => ['done', 'cancel'].includes(o.status) ? 1 : 0;
+  const L = RO.filter((o) => o.type === 'delivery' && brOK(o)).sort((a, b) => fin(a) - fin(b) || b.at - a.at);
+  const rd = STAFF.filter((s) => s.role === 'rider' && s.active !== false), dis = CAN.edit ? '' : ' disabled';
+  $('#dl').innerHTML = '<h2>Deliveries</h2><p class="foot">' + esc($('#drl').textContent) + ' · open deliveries first</p>' + (L.length ? L.map((o) => `<div class="card" style="margin-top:.7rem">
+    <p><b>${esc(o.no)}</b> · ${esc(o.customer || 'Customer')} · <b>${N(o.total)}</b></p>
+    <p class="foot">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}${esc(o.address || 'No address')}</p>
+    <p class="foot">${o.pay === 'paid' ? 'Paid · ' + esc(o.method) : '<b>Not paid: collect on delivery</b>'}</p>
+    <div class="dacts" style="margin-top:.5rem;flex-wrap:wrap"><select data-rd="${o.id}" aria-label="Rider"${dis}><option value="">No rider yet</option>${rd.map((r) => `<option value="${r.id}"${r.id === o.rider ? ' selected' : ''}>${esc(r.name || r.email)}</option>`).join('')}${o.rider && !rd.some((r) => r.id === o.rider) ? `<option value="${esc(o.rider)}" selected>${esc(o.riderName || 'Rider')}</option>` : ''}</select>
+    <select data-ds="${o.id}" aria-label="Status"${dis}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></div></div>`).join('') : '<p class="foot" style="margin-top:.8rem">No deliveries in this period.</p>');
+};
+$('#dl').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.ds) setStatus(t.dataset.ds, t.value);
+  if (t.dataset.rd) { const r = STAFF.find((s) => s.id === t.value); updateDoc(doc(col('orders'), t.dataset.rd), { rider: t.value, riderName: r ? (r.name || r.email) : '' }).catch(() => toast('Not allowed for your role.')); }
+});
+$('#bd').addEventListener('click', (e) => { e.preventDefault(); dlv(); sd.classList.remove('open'); dlg('#d-d').showModal(); });
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -505,7 +532,7 @@ onAuthStateChanged(auth, async (u) => {
   $('#dt').textContent = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   onSnapshot(col('stock'), (s) => { RK = s.docs.map((d) => ({ id: d.id, ...d.data() })); applyBr(); }, console.error);
   onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
-  if (r === 'owner') onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
+  if (['owner', 'manager'].includes(r)) onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
   onSnapshot(doc(db, 'restaurants', RID), (d) => { REST = d.data() || {}; applySettings(); }, console.error);
   sub();
 });

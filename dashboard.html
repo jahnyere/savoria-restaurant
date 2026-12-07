@@ -29,7 +29,7 @@
 <nav aria-label="Sections">
 <a class="on" href="dashboard.html" aria-current="page">Dashboard</a>
 <span class="soon">Orders</span>
-<span class="soon">Deliveries</span>
+<a href="#" id="bd">Deliveries</a>
 <a href="#" id="bm" data-mgr hidden>Menu and prices</a>
 <span class="soon">Stock</span>
 <span class="soon">Suppliers and purchases</span>
@@ -138,6 +138,8 @@
 <label>Customer (optional)<input name="c" maxlength="60"></label>
 <label>Branch<select name="b"></select></label>
 <label>Type<select name="t"><option value="dine-in">Dine-in</option><option value="walk-in">Walk-in</option><option value="delivery">Delivery</option><option value="pickup">Pickup</option></select></label>
+<label id="dl-ph" hidden>Customer phone<input name="ph" type="tel" maxlength="20"></label>
+<label id="dl-ad" hidden>Delivery address<input name="ad" maxlength="150"></label>
 <div class="mg" id="mg" hidden></div>
 <div class="r3 hd"><span>Item</span><span>Quantity</span><span>Price (₦)</span><span></span></div>
 <div id="its"></div><button type="button" class="btn o" id="ai">+ Add item</button>
@@ -147,8 +149,10 @@
 <p class="msg" id="e-s"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save sale</button></div></form></dialog>
 <dialog id="d-x"><form method="dialog" id="f-x"><h2>Money out</h2>
 <label>Branch<select name="b"></select></label>
-<label>Add to stock (optional)<select name="si"><option value="">None</option></select></label>
+<label>Add to stock (optional): item name<input name="si" list="stk" maxlength="60" placeholder="Type or pick, e.g. Onions" autocomplete="off"></label><datalist id="stk"></datalist>
 <label>Quantity bought<input name="sq" type="number" min="0" step="any"></label>
+<label>Unit (for a new item)<select name="su"><option>kg</option><option>pcs</option><option>litres</option><option>bags</option><option>crates</option></select></label>
+<label>Reorder level (new item only)<input name="sr" type="number" min="0" step="any" placeholder="0"></label>
 <label>Kind<select name="k"><option value="purchase">Supplier purchase</option><option value="expense">Other expense</option></select></label>
 <label>Supplier or payee<input name="s" maxlength="80"></label><label>What was it for<input name="i" maxlength="100" required></label>
 <label>Amount (₦)<input name="a" type="number" min="1" step="1" inputmode="numeric" required></label>
@@ -183,6 +187,7 @@
 <p class="foot">Existing branch names are locked because past sales use them. You can change a location or add new branches.</p>
 <p class="msg" id="e-r"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save settings</button></div></form></dialog>
 <dialog id="d-c"><div id="rc"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="pc">Print or save as PDF</button></div></dialog>
+<dialog id="d-d"><div id="dl"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button></div></dialog>
 <dialog id="d-p"><div id="rp"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="pb">Print or save as PDF</button></div></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
