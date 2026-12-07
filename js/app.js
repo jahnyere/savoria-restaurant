@@ -1,8 +1,9 @@
 
-import { auth, db } from "./firebase.js";
-import { collection, doc, getDoc, addDoc, updateDoc, onSnapshot, query, where, orderBy, limit, Timestamp, serverTimestamp }
+import { app, auth, db } from "./firebase.js";
+import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { collection, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, orderBy, limit, Timestamp, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { onAuthStateChanged, signOut, getAuth, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const $ = (s) => document.querySelector(s),
   N = (n) => '₦' + n.toLocaleString('en-NG');
@@ -347,6 +348,33 @@ $('#f-m').addEventListener('submit', async (e) => {
   } catch (x) { console.error(x); $('#e-m').textContent = 'Could not save. Try again.'; }
 });
 
+let STAFF = [];
+const ROLES = { manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter', kitchen: 'Kitchen', rider: 'Rider' };
+const staffList = () => {
+  const L = STAFF.filter((s) => s.id !== ME.uid && s.role !== 'owner');
+  $('#tl').innerHTML = L.length ? L.map((s) => `<div class="ml"><span><b>${esc(s.name || s.email)}</b>${s.active === false ? ' <span class="b low">Disabled</span>' : ''}<br><small class="foot">${esc(s.email)}</small></span><span><select data-r="${s.id}" aria-label="Role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}"${k === s.role ? ' selected' : ''}>${v}</option>`).join('')}</select> <button type="button" class="sm" data-a="${s.id}">${s.active === false ? 'Enable' : 'Disable'}</button></span></div>`).join('') : '<p class="foot">No staff yet. Add your first person below.</p>';
+};
+$('#bt').addEventListener('click', (e) => { e.preventDefault(); $('#f-t').reset(); $('#e-t').textContent = ''; staffList(); sd.classList.remove('open'); dlg('#d-t').showModal(); });
+$('#tl').addEventListener('change', (e) => { const id = e.target.dataset.r; if (id) updateDoc(doc(db, 'users', id), { role: e.target.value }).then(() => toast('Role updated')).catch(() => toast('Could not change role.')); });
+$('#tl').addEventListener('click', (e) => { const id = e.target.dataset.a, s = STAFF.find((x) => x.id === id); if (s) updateDoc(doc(db, 'users', id), { active: s.active === false }).catch(() => toast('Could not update.')); });
+$('#f-t').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target)), er = $('#e-t'), btn = $('#sv-t'), em = f.e.trim().toLowerCase();
+  if (!f.n.trim() || !em || f.p.length < 6) { er.textContent = 'Enter a name, an email and a password of at least 6 characters.'; return; }
+  btn.disabled = true; er.textContent = '';
+  // A second app instance creates the login, so the owner stays signed in.
+  const sec = initializeApp(app.options, 'staff-' + Date.now()), a2 = getAuth(sec);
+  try {
+    const c = await createUserWithEmailAndPassword(a2, em, f.p);
+    await setDoc(doc(db, 'users', c.user.uid), { rid: RID, role: f.r, name: f.n.trim(), email: em, active: true });
+    e.target.reset(); toast('Staff added. Share their email and password.');
+  } catch (x) {
+    console.error(x);
+    er.textContent = x.code === 'auth/email-already-in-use' ? 'That email already has an account.' : x.code === 'auth/weak-password' ? 'Choose a stronger password.' : x.code === 'auth/invalid-email' ? 'That email is not valid.' : 'Could not add this person. Try again.';
+  }
+  await signOut(a2).catch(() => {}); await deleteApp(sec).catch(() => {}); btn.disabled = false;
+});
+
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -358,10 +386,12 @@ onAuthStateChanged(auth, async (u) => {
   CAN = { money: ['owner', 'manager'].includes(r), sell: ['owner', 'manager', 'cashier', 'waiter'].includes(r) };
   $('#bs').hidden = !CAN.sell;
   document.querySelectorAll('[data-mgr]').forEach((x) => x.hidden = !CAN.money);
+  document.querySelectorAll('[data-own]').forEach((x) => x.hidden = r !== 'owner');
   document.body.classList.remove('auth-checking');
   $('#who').textContent = (u.email || u.displayName || 'Signed in') + ' · ' + r;
   $('#dt').textContent = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   onSnapshot(col('stock'), (s) => { STOCK = s.docs.map((d) => ({ id: d.id, ...d.data() })); body(); }, console.error);
   onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
+  if (r === 'owner') onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
   sub();
 });

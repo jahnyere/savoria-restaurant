@@ -37,7 +37,7 @@
 <span class="soon">Reports</span>
 <span class="soon">Reservations</span>
 <span class="soon">Customers</span>
-<span class="soon">Staff and roles</span>
+<a href="#" id="bt" data-own hidden>Staff and roles</a>
 </nav>
 
 <div class="who">
@@ -159,6 +159,14 @@
 <label>Dish name<input name="n" maxlength="60"></label>
 <label>Price (₦)<input name="p" type="number" min="1" step="1" inputmode="numeric"></label>
 <p class="msg" id="e-m"></p><div class="dacts"><button class="btn o" type="button" data-x>Close</button><button class="btn" id="sv-m">Save dish</button></div></form></dialog>
+<dialog id="d-t"><form method="dialog" id="f-t"><h2>Staff and roles</h2>
+<div id="tl"></div>
+<label>Full name<input name="n" maxlength="60" autocomplete="off"></label>
+<label>Email<input name="e" type="email" autocomplete="off"></label>
+<label>Temporary password (min. 6 characters)<input name="p" type="text" minlength="6" autocomplete="off"></label>
+<label>Role<select name="r"><option value="cashier">Cashier – sells and takes payment</option><option value="waiter">Waiter – sells</option><option value="kitchen">Kitchen – updates order status</option><option value="rider">Rider – updates delivery status</option><option value="manager">Manager – everything except staff</option></select></label>
+<p class="msg" id="e-t"></p><div class="dacts"><button class="btn o" type="button" data-x>Close</button><button class="btn" id="sv-t">Add staff</button></div>
+<p class="foot">Give the person their email and temporary password. They can change it with “Forgot password?” on the sign-in page.</p></form></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
