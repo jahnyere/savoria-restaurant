@@ -296,7 +296,7 @@ $('#its').addEventListener('click', (e) => {
   else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
   $('#tt').textContent = N(sum());
 });
-$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#rfl').hidden = true; tp(); if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
+$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#rfl').hidden = true; $('#cf').textContent = ''; tp(); if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
 $('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#stk').innerHTML = [...new Set(RK.map((s) => s.name))].map((n) => `<option value="${esc(n)}">`).join(''); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
 $('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
 
@@ -320,7 +320,14 @@ save('#f-s', '#e-s', async (f) => {
     const s = RK.find((x) => nb(x.branch) === br && x.name.trim().toLowerCase() === k), qq = Math.round(q * 1000) / 1000;
     if (s) { ded.push({ s: s.id, q: qq }); bt.update(doc(col('stock'), s.id), { qty: increment(-qq) }); }
   });
-  bt.set(ref, {
+  const tot = items.reduce((t, x) => t + x.qty * x.price, 0), ph = (f.ph || '').replace(/\D/g, '').slice(-10), ck = ph.length >= 7 ? ph : '';
+  if (ck) {
+    const cu = { phone: ck, phoneRaw: f.ph.trim(), orders: increment(1), spent: increment(tot), last: serverTimestamp() };
+    if (f.c.trim()) cu.name = f.c.trim();
+    if ((f.ad || '').trim()) cu.address = f.ad.trim();
+    bt.set(doc(col('customers'), ck), cu, { merge: true });
+  }
+  bt.set(ref, { ck,
     no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), phone: (f.ph || '').trim(), address: (f.ad || '').trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
     pay: paid ? 'paid' : 'unpaid', method: paid ? f.m : '', ref: paid ? (f.rf || '').trim() : '', ded, restored: false,
     status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: br, by: ME.uid, at: serverTimestamp()
@@ -348,6 +355,8 @@ async function setStatus(id, st) {
   const o = RO.find((x) => x.id === id); if (!o) return;
   const bt = writeBatch(db), ded = o.ded || [], was = o.status === 'cancel', upd = { status: st };
   if (st === 'done') upd.doneAt = serverTimestamp();
+  if (o.ck && st === 'cancel' && !was) bt.set(doc(col('customers'), o.ck), { orders: increment(-1), spent: increment(-o.total) }, { merge: true });
+  if (o.ck && st !== 'cancel' && was) bt.set(doc(col('customers'), o.ck), { orders: increment(1), spent: increment(o.total) }, { merge: true });
   if (ded.length && st === 'cancel' && !was) { ded.forEach((d) => bt.update(doc(col('stock'), d.s), { qty: increment(d.q) })); upd.restored = true; }
   if (ded.length && st !== 'cancel' && was && o.restored) { ded.forEach((d) => bt.update(doc(col('stock'), d.s), { qty: increment(-d.q) })); upd.restored = false; }
   bt.update(doc(col('orders'), id), upd);
@@ -502,7 +511,7 @@ const rcpt = (o) => {
 $('#pc').addEventListener('click', () => window.print());
 $('#pm2').addEventListener('change', (e) => { const need = !['Cash', 'unpaid'].includes(e.target.value); $('#rfl').hidden = !need; });
 
-const tp = () => { const t = $('#f-s').t.value; $('#dl-ph').hidden = !['delivery', 'pickup'].includes(t); $('#dl-ad').hidden = t !== 'delivery';
+const tp = () => { const t = $('#f-s').t.value; $('#dl-ad').hidden = t !== 'delivery';
   const del = t === 'delivery', u = $('#pm2').querySelector('option[value=unpaid]'); u.hidden = del; u.disabled = del;
   if (del && $('#pm2').value === 'unpaid') { $('#pm2').value = 'Cash'; $('#rfl').hidden = true; } };
 $('#f-s').t.addEventListener('change', tp);
@@ -538,6 +547,25 @@ const rlist = () => {
 };
 $('#rl').addEventListener('click', () => { rlist(); dlg('#d-l').showModal(); });
 $('#rlp').addEventListener('click', () => window.print());
+
+let CUST = [];
+const wa = (p) => { const d = String(p || '').replace(/\D/g, ''); return 'https://wa.me/' + (d.startsWith('0') ? '234' + d.slice(1) : d.length === 10 ? '234' + d : d); };
+const cuList = () => {
+  const qy = $('#cs').value.trim().toLowerCase(), qd = qy.replace(/\D/g, '');
+  const L = CUST.filter((c) => !qy || (c.name || '').toLowerCase().includes(qy) || (qd && (c.phone || '').includes(qd))).sort((a, b) => (b.spent || 0) - (a.spent || 0));
+  const reg = CUST.filter((c) => (c.orders || 0) >= 5).length;
+  $('#cl').innerHTML = `<p class="foot">${CUST.length} customers · ${reg} regulars (5+ orders)</p>` + (L.length ? L.map((c) => {
+    const ph = c.phoneRaw || c.phone, last = c.last && c.last.toDate ? c.last.toDate().toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }) : '';
+    return `<div class="ml"><span><b>${esc(c.name || 'No name')}</b> ${(c.orders || 0) >= 5 ? '<span class="b ok">Regular</span>' : ''}<br><small class="foot"><a href="tel:${esc(ph)}">${esc(ph)}</a> · <a href="${esc(wa(ph))}" target="_blank" rel="noopener">WhatsApp</a></small>${c.address ? `<br><small class="foot">${esc(c.address)}</small>` : ''}</span><span style="text-align:right"><b>${N(c.spent || 0)}</b><br><small class="foot">${c.orders || 0} orders${last ? ' · last ' + last : ''}</small></span></div>`;
+  }).join('') : (CUST.length ? '<p class="foot" style="margin-top:.8rem">No customer matches that search.</p>' : '<p class="foot" style="margin-top:.8rem">No customers yet. Add a phone number when you record a sale and the customer is saved automatically.</p>'));
+};
+$('#bc').addEventListener('click', (e) => { e.preventDefault(); $('#cs').value = ''; cuList(); sd.classList.remove('open'); dlg('#d-u').showModal(); });
+$('#cs').addEventListener('input', cuList);
+$('#f-s').ph.addEventListener('input', (e) => {
+  const k = e.target.value.replace(/\D/g, '').slice(-10), c = k.length >= 7 && CUST.find((x) => x.id === k), F = $('#f-s');
+  $('#cf').textContent = c ? 'Returning customer: ' + (c.orders || 0) + ' orders so far.' : '';
+  if (c) { if (!F.c.value.trim() && c.name) F.c.value = c.name; if (!F.ad.value.trim() && c.address) F.ad.value = c.address; }
+});
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -558,5 +586,6 @@ onAuthStateChanged(auth, async (u) => {
   onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
   if (['owner', 'manager'].includes(r)) onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
   onSnapshot(doc(db, 'restaurants', RID), (d) => { REST = d.data() || {}; applySettings(); }, console.error);
+  onSnapshot(col('customers'), (s) => { CUST = s.docs.map((d) => ({ id: d.id, ...d.data() })); if ($('#d-u').open) cuList(); }, console.error);
   sub();
 });

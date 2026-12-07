@@ -36,7 +36,7 @@
 <span class="soon">Expenses</span>
 <a href="#" id="br" data-see hidden>Reports</a>
 <span class="soon">Reservations</span>
-<span class="soon">Customers</span>
+<a href="#" id="bc">Customers</a>
 <a href="#" id="bt" data-own hidden>Staff and roles</a>
 <a href="#" id="bz" data-own hidden>Restaurant settings</a>
 </nav>
@@ -138,7 +138,8 @@
 <label>Customer (optional)<input name="c" maxlength="60"></label>
 <label>Branch<select name="b"></select></label>
 <label>Type<select name="t"><option value="dine-in">Dine-in</option><option value="walk-in">Walk-in</option><option value="delivery">Delivery</option><option value="pickup">Pickup</option></select></label>
-<label id="dl-ph" hidden>Customer phone<input name="ph" type="tel" maxlength="20"></label>
+<label id="dl-ph">Customer phone (optional)<input name="ph" type="tel" maxlength="20" autocomplete="off"></label>
+<p class="foot" id="cf"></p>
 <label id="dl-ad" hidden>Delivery address<input name="ad" maxlength="150"></label>
 <div class="mg" id="mg" hidden></div>
 <div class="r3 hd"><span>Item</span><span>Quantity</span><span>Price (₦)</span><span></span></div>
@@ -195,6 +196,7 @@
 <label>Normal full amount to keep (optional)<input name="pr" type="number" min="0" step="any"></label>
 <p class="msg" id="e-e"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save</button></div></form></dialog>
 <dialog id="d-l"><div id="rll"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="rlp">Print or save as PDF</button></div></dialog>
+<dialog id="d-u"><div id="cu"><h2>Customers</h2><input id="cs" type="search" placeholder="Search by name or phone" style="width:100%;margin:.6rem 0"><div id="cl"></div></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button></div></dialog>
 <dialog id="d-p"><div id="rp"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="pb">Print or save as PDF</button></div></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
