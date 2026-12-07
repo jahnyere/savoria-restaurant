@@ -105,8 +105,8 @@ function body() {
     : '<tr><td colspan="6"><p class="foot">No transactions in this period. Tap “New sale” to record one.</p></td></tr>';
 
   $('#sk').innerHTML = STOCK.length ? STOCK.map((s) => {
-    const pct = Math.min(100, s.reorder ? Math.round(s.qty / (s.reorder * 3) * 100) : 100), lo = s.qty <= s.reorder;
-    return `<div><p><span>${esc(s.name)}${BSEL === 'all' && BRANCHES.length > 1 ? ' <small class="foot">· ' + esc(nb(s.branch)) + '</small>' : ''}</span><span><b>${Math.round(s.qty * 100) / 100} ${esc(s.unit)}</b> ${s.qty <= 0 ? '<span class="b out">Out</span>' : lo ? '<span class="b low">Low</span>' : ''}${CAN.money ? ` <button class="sm" data-q="${s.id}">Update</button>` : ''}</span></p><div class="bar"><i class="${lo ? 'w' : ''}" style="width:${pct}%"></i></div></div>`;
+    const full = s.par || s.reorder * 3, pct = Math.max(0, Math.min(100, full ? Math.round(s.qty / full * 100) : 100)), lo = s.qty <= s.reorder;
+    return `<div><p><span>${esc(s.name)}${BSEL === 'all' && BRANCHES.length > 1 ? ' <small class="foot">· ' + esc(nb(s.branch)) + '</small>' : ''}</span><span><b>${Math.round(s.qty * 100) / 100} ${esc(s.unit)}</b> ${s.qty <= 0 ? '<span class="b out">Out</span>' : lo ? '<span class="b low">Low</span>' : ''}${CAN.money ? ` <button class="sm" data-q="${s.id}">Edit</button>` : ''}</span></p><div class="bar"><i class="${lo ? 'w' : ''}" style="width:${pct}%"></i></div></div>`;
   }).join('') : '<p class="foot">No stock items yet.</p>';
 
   const by = {};
@@ -313,6 +313,7 @@ save('#f-s', '#e-s', async (f) => {
   if (!items.length || items.some((x) => !(x.qty > 0) || !(x.price >= 0))) throw new Error('Add at least one item with quantity and price.');
   if (items.reduce((t, x) => t + x.qty * x.price, 0) <= 0) throw new Error('The total is ₦0. Enter a price for each item.');
   if (f.t === 'delivery' && !(f.ad || '').trim()) throw new Error('Enter the delivery address.');
+  if (f.t === 'delivery' && f.m === 'unpaid') throw new Error('Delivery orders must be paid first. Choose how the customer paid.');
   const br = f.b || BRANCHES[0], bt = writeBatch(db), ref = doc(col('orders')), need = {}, ded = [], paid = f.m !== 'unpaid';
   items.forEach((i) => { const m = MENU.find((x) => x.name === i.name); ((m && m.recipe) || []).forEach((r) => { const k = r.name.toLowerCase(); need[k] = (need[k] || 0) + r.qty * i.qty; }); });
   Object.entries(need).forEach(([k, q]) => {
@@ -340,12 +341,13 @@ save('#f-x', '#e-x', async (f) => {
   await bt.commit();
 });
 save('#f-k', '#e-k', async (f) => {
-  await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, branch: f.b || BRANCHES[0] });
+  await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, par: +f.pr || 0, branch: f.b || BRANCHES[0] });
 });
 
 async function setStatus(id, st) {
   const o = RO.find((x) => x.id === id); if (!o) return;
   const bt = writeBatch(db), ded = o.ded || [], was = o.status === 'cancel', upd = { status: st };
+  if (st === 'done') upd.doneAt = serverTimestamp();
   if (ded.length && st === 'cancel' && !was) { ded.forEach((d) => bt.update(doc(col('stock'), d.s), { qty: increment(d.q) })); upd.restored = true; }
   if (ded.length && st !== 'cancel' && was && o.restored) { ded.forEach((d) => bt.update(doc(col('stock'), d.s), { qty: increment(-d.q) })); upd.restored = false; }
   bt.update(doc(col('orders'), id), upd);
@@ -362,9 +364,14 @@ $('#ot').addEventListener('click', (e) => {
   updateDoc(doc(col('orders'), id), { pay: 'paid', method: k, ref: rf }).catch(() => toast('Not allowed for your role.'));
 });
 $('#sk').addEventListener('click', (e) => {
-  const id = e.target.dataset.q, s = STOCK.find((x) => x.id === id); if (!s) return;
-  const v = prompt('New quantity for ' + s.name + ' (' + s.unit + ')', s.qty);
-  if (v !== null && v.trim() !== '' && +v >= 0) updateDoc(doc(col('stock'), id), { qty: +v });
+  const s = STOCK.find((x) => x.id === e.target.dataset.q); if (!s) return;
+  const F = $('#f-e'); F.i.value = s.id; F.q.value = Math.round(s.qty * 100) / 100; F.r.value = s.reorder; F.pr.value = s.par || '';
+  $('#e-t2').textContent = s.name + ' (' + s.unit + ')'; $('#e-e').textContent = ''; dlg('#d-e').showModal();
+});
+$('#f-e').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));
+  try { await updateDoc(doc(col('stock'), f.i), { qty: +f.q, reorder: +f.r, par: +f.pr || 0 }); e.target.closest('dialog').close(); toast('Saved'); }
+  catch (x) { console.error(x); $('#e-e').textContent = 'Could not save. Try again.'; }
 });
 
 const endEdit = () => { const F = $('#f-m'); F.reset(); F.i.value = ''; $('#sv-m').textContent = 'Save dish'; };
@@ -495,25 +502,42 @@ const rcpt = (o) => {
 $('#pc').addEventListener('click', () => window.print());
 $('#pm2').addEventListener('change', (e) => { const need = !['Cash', 'unpaid'].includes(e.target.value); $('#rfl').hidden = !need; });
 
-const tp = () => { const t = $('#f-s').t.value; $('#dl-ph').hidden = !['delivery', 'pickup'].includes(t); $('#dl-ad').hidden = t !== 'delivery'; };
+const tp = () => { const t = $('#f-s').t.value; $('#dl-ph').hidden = !['delivery', 'pickup'].includes(t); $('#dl-ad').hidden = t !== 'delivery';
+  const del = t === 'delivery', u = $('#pm2').querySelector('option[value=unpaid]'); u.hidden = del; u.disabled = del;
+  if (del && $('#pm2').value === 'unpaid') { $('#pm2').value = 'Cash'; $('#rfl').hidden = true; } };
 $('#f-s').t.addEventListener('change', tp);
 const dlv = () => {
-  const fin = (o) => ['done', 'cancel'].includes(o.status) ? 1 : 0;
-  const L = RO.filter((o) => o.type === 'delivery' && brOK(o)).sort((a, b) => fin(a) - fin(b) || b.at - a.at);
+  const fin = (o) => ['done', 'cancel'].includes(o.status) ? 1 : 0, rider = ME.role === 'rider';
+  const L = RO.filter((o) => o.type === 'delivery' && brOK(o) && (!rider || o.rider === ME.uid)).sort((a, b) => fin(a) - fin(b) || b.at - a.at);
   const rd = STAFF.filter((s) => s.role === 'rider' && s.active !== false), dis = CAN.edit ? '' : ' disabled';
+  const act = (o) => o.status === 'done' ? '<span class="b done">Delivered</span>' : o.status === 'cancel' ? '<span class="b cancel">Cancelled</span>'
+    : o.status === 'out' ? `<button class="btn" style="width:auto" data-dd="${o.id}">Mark delivered</button>` : `<button class="btn o" style="width:auto" data-go="${o.id}">Start delivery</button>`;
   $('#dl').innerHTML = '<h2>Deliveries</h2><p class="foot">' + esc($('#drl').textContent) + ' · open deliveries first</p>' + (L.length ? L.map((o) => `<div class="card" style="margin-top:.7rem">
     <p><b>${esc(o.no)}</b> · ${esc(o.customer || 'Customer')} · <b>${N(o.total)}</b></p>
     <p class="foot">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}${esc(o.address || 'No address')}</p>
-    <p class="foot">${o.pay === 'paid' ? 'Paid · ' + esc(o.method) : '<b>Not paid: collect on delivery</b>'}</p>
-    <div class="dacts" style="margin-top:.5rem;flex-wrap:wrap"><select data-rd="${o.id}" aria-label="Rider"${dis}><option value="">No rider yet</option>${rd.map((r) => `<option value="${r.id}"${r.id === o.rider ? ' selected' : ''}>${esc(r.name || r.email)}</option>`).join('')}${o.rider && !rd.some((r) => r.id === o.rider) ? `<option value="${esc(o.rider)}" selected>${esc(o.riderName || 'Rider')}</option>` : ''}</select>
-    <select data-ds="${o.id}" aria-label="Status"${dis}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></div></div>`).join('') : '<p class="foot" style="margin-top:.8rem">No deliveries in this period.</p>');
+    <p class="foot">${o.pay === 'paid' ? 'Paid · ' + esc(o.method) : '<b>NOT PAID: do not send out until payment is confirmed</b>'}${o.riderName ? ' · Rider: ' + esc(o.riderName) : ''}</p>
+    <div class="dacts" style="margin-top:.5rem;flex-wrap:wrap;align-items:center">${rider ? '' : `<select data-rd="${o.id}" aria-label="Rider"${dis}><option value="">No rider yet</option>${rd.map((r) => `<option value="${r.id}"${r.id === o.rider ? ' selected' : ''}>${esc(r.name || r.email)}</option>`).join('')}${o.rider && !rd.some((r) => r.id === o.rider) ? `<option value="${esc(o.rider)}" selected>${esc(o.riderName || 'Rider')}</option>` : ''}</select>
+    <select data-ds="${o.id}" aria-label="Status"${dis}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select>`}${act(o)}</div></div>`).join('') : '<p class="foot" style="margin-top:.8rem">No deliveries to show in this period.</p>');
 };
+$('#dl').addEventListener('click', (e) => {
+  const t = e.target, go = t.dataset.go, dd = t.dataset.dd;
+  if (go) { const o = RO.find((x) => x.id === go); if (o && o.pay !== 'paid') return toast('This order is not paid yet.'); setStatus(go, 'out'); }
+  if (dd) setStatus(dd, 'done');
+});
 $('#dl').addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.ds) setStatus(t.dataset.ds, t.value);
   if (t.dataset.rd) { const r = STAFF.find((s) => s.id === t.value); updateDoc(doc(col('orders'), t.dataset.rd), { rider: t.value, riderName: r ? (r.name || r.email) : '' }).catch(() => toast('Not allowed for your role.')); }
 });
 $('#bd').addEventListener('click', (e) => { e.preventDefault(); dlv(); sd.classList.remove('open'); dlg('#d-d').showModal(); });
+
+const rlist = () => {
+  const L = STOCK.filter((s) => s.qty <= s.reorder).sort((a, b) => a.qty - b.qty), q = (n) => Math.round(n * 100) / 100;
+  $('#rll').innerHTML = '<h2>Restock list</h2><p class="foot">' + esc(BSEL === 'all' ? 'All branches' : BSEL) + ' · ' + new Date().toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' }) + '</p>'
+    + (L.length ? `<div class="tw"><table><thead><tr><th>Item</th><th>Branch</th><th>In store</th><th>Alert level</th><th>Buy about</th></tr></thead><tbody>${L.map((s) => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(nb(s.branch))}</td><td>${q(s.qty)} ${esc(s.unit)}</td><td>${q(s.reorder)} ${esc(s.unit)}</td><td>${s.par ? q(Math.max(0, s.par - s.qty)) + ' ' + esc(s.unit) : '<small class="foot">set a full amount</small>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="foot" style="margin-top:.8rem">Nothing is low right now.</p>');
+};
+$('#rl').addEventListener('click', () => { rlist(); dlg('#d-l').showModal(); });
+$('#rlp').addEventListener('click', () => window.print());
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();

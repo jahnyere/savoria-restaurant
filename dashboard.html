@@ -118,7 +118,7 @@
 </section>
 
 <section class="card">
-<h2>Stock levels</h2>
+<h2>Stock levels <button class="sm" id="rl" type="button">Restock list</button></h2>
 <div class="st" id="sk"></div>
 </section>
 </div>
@@ -162,7 +162,8 @@
 <label>Name<input name="n" maxlength="60" required></label>
 <label>Unit<select name="u"><option>kg</option><option>pcs</option><option>litres</option><option>bags</option><option>crates</option></select></label>
 <label>Quantity in store<input name="q" type="number" min="0" step="any" required></label>
-<label>Reorder when at or below<input name="r" type="number" min="0" step="any" required></label>
+<label>Low-stock alert when at or below<input name="r" type="number" min="0" step="any" required></label>
+<label>Normal full amount to keep (optional)<input name="pr" type="number" min="0" step="any"></label>
 <p class="msg" id="e-k"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save item</button></div></form></dialog>
 <dialog id="d-m"><form method="dialog" id="f-m"><h2>Menu and prices</h2>
 <div id="ml"></div>
@@ -188,6 +189,12 @@
 <p class="msg" id="e-r"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save settings</button></div></form></dialog>
 <dialog id="d-c"><div id="rc"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="pc">Print or save as PDF</button></div></dialog>
 <dialog id="d-d"><div id="dl"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button></div></dialog>
+<dialog id="d-e"><form method="dialog" id="f-e"><h2 id="e-t2">Edit stock item</h2><input type="hidden" name="i">
+<label>Quantity in store<input name="q" type="number" min="0" step="any" required></label>
+<label>Low-stock alert when at or below<input name="r" type="number" min="0" step="any" required></label>
+<label>Normal full amount to keep (optional)<input name="pr" type="number" min="0" step="any"></label>
+<p class="msg" id="e-e"></p><div class="dacts"><button class="btn o" type="button" data-x>Cancel</button><button class="btn">Save</button></div></form></dialog>
+<dialog id="d-l"><div id="rll"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="rlp">Print or save as PDF</button></div></dialog>
 <dialog id="d-p"><div id="rp"></div><div class="dacts" style="margin-top:1rem"><button class="btn o" type="button" data-x>Close</button><button class="btn" type="button" id="pb">Print or save as PDF</button></div></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
