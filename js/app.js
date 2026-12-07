@@ -266,7 +266,7 @@ const dlg = (id) => $(id);
 document.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
 const rows = (n = '', q = 1, p = '', lock = false) => {
   const d = document.createElement('div'); d.className = 'r3';
-  d.innerHTML = '<input placeholder="Item" aria-label="Item" maxlength="60"><input type="number" min="1" aria-label="Quantity"><input type="number" min="0" placeholder="₦ each" aria-label="Price each"><button type="button" class="rm" aria-label="Remove item">✕</button>';
+  d.innerHTML = '<input placeholder="Item" aria-label="Item" maxlength="60"><span class="qs"><button type="button" class="qb" data-d="-1" aria-label="One less">−</button><input type="number" min="1" aria-label="Quantity"><button type="button" class="qb" data-d="1" aria-label="One more">+</button></span><input type="number" min="0" placeholder="₦ each" aria-label="Price each"><button type="button" class="rm" aria-label="Remove item">✕</button>';
   const i = d.querySelectorAll('input'); i[0].value = n; i[1].value = q; i[2].value = p;
   if (lock) { i[0].readOnly = true; if (!CAN.money) i[2].readOnly = true; }
   $('#its').append(d);
@@ -286,6 +286,8 @@ const sum = () => [...$('#its').children].reduce((t, r) => { const i = r.querySe
 $('#its').addEventListener('input', () => $('#tt').textContent = N(sum()));
 $('#ai').addEventListener('click', () => rows());
 $('#its').addEventListener('click', (e) => {
+  const q = e.target.closest('.qb');
+  if (q) { const i = q.parentElement.querySelector('input'); i.value = Math.max(1, (+i.value || 1) + +q.dataset.d); $('#tt').textContent = N(sum()); return; }
   const b = e.target.closest('.rm'); if (!b) return;
   if ($('#its').children.length > 1) b.parentElement.remove();
   else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
