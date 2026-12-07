@@ -5,7 +5,7 @@ import { collection, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, 
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { onAuthStateChanged, signOut, getAuth, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
-let CUR = '₦', BRANCHES = ['Main branch'], BSEL = 'all', RO = [], RS = [], REST = {};
+let CUR = '₦', BRANCHES = ['Main branch'], BSEL = 'all', RO = [], RS = [], REST = {}, BRLOC = {};
 const $ = (s) => document.querySelector(s),
   N = (n) => (n < 0 ? '-' : '') + CUR + Math.abs(n).toLocaleString('en-NG');
 
@@ -383,7 +383,8 @@ const brOK = (o) => BSEL === 'all' || nb(o.branch) === BSEL;
 const applyBr = () => { ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); kp(); body(); };
 const applySettings = () => {
   CUR = REST.currency || '₦';
-  BRANCHES = REST.branches && REST.branches.length ? REST.branches : ['Main branch'];
+  const L = (REST.branches && REST.branches.length ? REST.branches : ['Main branch']).map((b) => typeof b === 'string' ? { name: b, location: '' } : b);
+  BRANCHES = L.map((b) => b.name); BRLOC = Object.fromEntries(L.map((b) => [b.name, b.location || '']));
   $('#bn').textContent = REST.name || 'Restaurant'; document.title = 'Dashboard | ' + (REST.name || 'Restaurant');
   const o = BRANCHES.map((b) => `<option>${esc(b)}</option>`).join('');
   if (BSEL !== 'all' && !BRANCHES.includes(BSEL)) BSEL = 'all';
@@ -392,9 +393,17 @@ const applySettings = () => {
   applyBr(); grid(); menuList();
 };
 $('#bsel').addEventListener('change', (e) => { BSEL = e.target.value; applyBr(); });
-$('#bz').addEventListener('click', (e) => { e.preventDefault(); const F = $('#f-r'); F.n.value = REST.name || ''; F.c.value = CUR; F.b.value = BRANCHES.join(', '); $('#e-r').textContent = ''; sd.classList.remove('open'); dlg('#d-r').showModal(); });
+const brRow = (n = '', l = '', old = false) => {
+  const d = document.createElement('div'); d.className = 'r2';
+  d.innerHTML = '<input placeholder="Branch name" maxlength="40" aria-label="Branch name"><input placeholder="Location, e.g. Rumuola, Port Harcourt" maxlength="80" aria-label="Location">' + (old ? '<span></span>' : '<button type="button" class="rm" aria-label="Remove branch">✕</button>');
+  const i = d.querySelectorAll('input'); i[0].value = n; i[1].value = l; i[0].readOnly = old; $('#brs').append(d);
+};
+$('#ab').addEventListener('click', () => brRow());
+$('#brs').addEventListener('click', (e) => { const b = e.target.closest('.rm'); if (b) b.parentElement.remove(); });
+$('#bz').addEventListener('click', (e) => { e.preventDefault(); const F = $('#f-r'); F.n.value = REST.name || ''; F.c.value = CUR; $('#brs').innerHTML = ''; BRANCHES.forEach((b) => brRow(b, BRLOC[b], true)); $('#e-r').textContent = ''; sd.classList.remove('open'); dlg('#d-r').showModal(); });
 $('#f-r').addEventListener('submit', async (e) => {
-  e.preventDefault(); const F = e.target, br = [...new Set(F.b.value.split(',').map((x) => x.trim()).filter(Boolean))];
+  e.preventDefault(); const F = e.target, seen = new Set();
+  const br = [...$('#brs').children].map((r) => { const i = r.querySelectorAll('input'); return { name: i[0].value.trim(), location: i[1].value.trim() }; }).filter((r) => r.name && !seen.has(r.name) && seen.add(r.name));
   if (!F.n.value.trim() || !F.c.value.trim() || !br.length) { $('#e-r').textContent = 'Enter a name, a currency symbol and at least one branch.'; return; }
   try { await updateDoc(doc(db, 'restaurants', RID), { name: F.n.value.trim(), currency: F.c.value.trim(), branches: br }); F.closest('dialog').close(); toast('Settings saved'); }
   catch (x) { console.error(x); $('#e-r').textContent = 'Could not save. Check that the new rules are published.'; }
@@ -410,14 +419,26 @@ function rpt() {
   const day = (o) => o.at.getFullYear() + '-' + String(o.at.getMonth() + 1).padStart(2, '0') + '-' + String(o.at.getDate()).padStart(2, '0');
   const days = grp(O, day, (o) => o.total).sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-31).map(([k, v]) => [new Date(k + 'T12:00').toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }), v]);
   const sec = (t, h) => `<section class="card"><h2>${t}</h2><div class="st">${h}</div></section>`, M = (v) => N(v);
-  $('#rp').innerHTML = `<h2>Sales report</h2><p class="foot">${esc($('#drl').textContent)}${BSEL !== 'all' ? ' · ' + esc(BSEL) : ''}</p>
+  const bs = (b) => {
+    const O2 = RO.filter((o) => nb(o.branch) === b && o.status !== 'cancel'), X2 = RS.filter((x) => nb(x.branch) === b), s2 = O2.reduce((t, o) => t + o.total, 0), m2 = X2.reduce((t, x) => t + x.amount, 0), it2 = [];
+    O2.forEach((o) => (o.items || []).forEach((i) => it2.push(i)));
+    return { b, O: O2, X: X2, it: it2, s: s2, mo: m2, n: O2.length, p: s2 - m2, unp: O2.filter((o) => o.pay === 'unpaid').reduce((t, o) => t + o.total, 0) };
+  };
+  let brHtml = '';
+  if (BRANCHES.length > 1 && BSEL === 'all') {
+    const S = BRANCHES.map(bs).sort((a, b) => b.s - a.s), T = Math.max(1, S.reduce((t, x) => t + x.s, 0));
+    const fl = (x, i) => x.p < 0 ? '<span class="b low">Losing money</span>' : i === 0 && x.s > 0 ? '<span class="b ok">Top performer</span>' : i === S.length - 1 && x.s < S[0].s ? '<span class="b out">Weakest sales</span>' : '';
+    const loc = (b) => BRLOC[b] ? `<br><small class="foot">${esc(BRLOC[b])}</small>` : '';
+    brHtml = `<section class="card" style="margin-bottom:1rem"><h2>All branches: who is doing well</h2><div class="tw"><table><thead><tr><th>Branch</th><th>Sales</th><th>Orders</th><th>Money out</th><th>Profit</th><th>Share</th><th></th></tr></thead><tbody>${S.map((x, i) => `<tr><td><b>${esc(x.b)}</b>${loc(x.b)}</td><td>${N(x.s)}</td><td>${x.n}</td><td>${N(x.mo)}</td><td>${N(x.p)}</td><td>${Math.round(x.s / T * 100)}%</td><td>${fl(x, i)}</td></tr>`).join('')}</tbody></table></div></section>`
+      + S.map((x) => `<details class="card" style="margin-bottom:.8rem"><summary><b>${esc(x.b)}</b>${BRLOC[x.b] ? ' · ' + esc(BRLOC[x.b]) : ''} · ${N(x.s)} sales</summary><div class="kpis" style="margin:.8rem 0">${row('Sales', N(x.s), x.n + ' orders')}${row('Average order', N(x.n ? Math.round(x.s / x.n) : 0), 'Unpaid ' + N(x.unp))}${row('Money out', N(x.mo), 'Profit ' + N(x.p))}</div><div class="st"><b>Best sellers</b>${lst(top(grp(x.it, (i) => i.name, (i) => i.qty)), (v) => v + ' sold', 3)}<b>Biggest spending</b>${lst(top(grp(x.X, (y) => y.supplier || y.item, (y) => y.amount)), M, 3)}</div></details>`).join('');
+  }
+  $('#rp').innerHTML = `<h2>Sales report</h2><p class="foot">${esc($('#drl').textContent)}${BSEL !== 'all' ? ' · ' + esc(BSEL) + (BRLOC[BSEL] ? ' (' + esc(BRLOC[BSEL]) + ')' : '') : ''}</p>
   <div class="kpis" style="margin:.8rem 0">${row('Sales', N(s), n + ' orders')}${row('Average order', N(n ? Math.round(s / n) : 0), 'per order')}${row('Paid', N(paid), 'Unpaid ' + N(s - paid))}${CAN.see ? row('Money out', N(mo), 'Profit ' + N(s - mo)) : ''}</div>
-  <div class="rg">${sec('Best sellers (plates sold)', lst(top(grp(it, (i) => i.name, (i) => i.qty)), (v) => v + ' sold'))}
+  ${brHtml}<div class="rg">${sec('Best sellers (plates sold)', lst(top(grp(it, (i) => i.name, (i) => i.qty)), (v) => v + ' sold'))}
   ${sec('Best sellers (money made)', lst(top(grp(it, (i) => i.name, (i) => i.qty * i.price)), M))}
   ${sec('Sales by day', lst(days, M, 31))}
   ${sec('Sales by order type', lst(top(grp(O, (o) => o.type, (o) => o.total)), M))}
   ${sec('Payments by method', lst(top(grp(O.filter((o) => o.pay === 'paid'), (o) => o.method || 'Other', (o) => o.total)), M))}
-  ${BRANCHES.length > 1 && BSEL === 'all' ? sec('Sales by branch', lst(top(grp(O, (o) => nb(o.branch), (o) => o.total)), M)) : ''}
   ${CAN.see ? sec('Spending by supplier', lst(top(grp(SPEND, (x) => x.supplier || x.item, (x) => x.amount)), M)) : ''}
   ${CAN.see ? sec('Purchases and expenses', lst(top(grp(SPEND, (x) => x.kind === 'purchase' ? 'Supplier purchases' : 'Other expenses', (x) => x.amount)), M)) : ''}</div>
   <p class="foot">Based on the date range chosen at the top of the dashboard. Cancelled orders are left out.</p>`;
