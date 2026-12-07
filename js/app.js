@@ -87,10 +87,12 @@ const hm = (d) => d.toLocaleTimeString('en-NG', { hour: '2-digit', minute: '2-di
 
 function body() {
   const low = STOCK.filter((s) => s.qty <= s.reorder).length;
+  const rvn = RV.filter((r) => r.status === 'booked' && brOK(r) && r.at.toDateString() === new Date().toDateString()).length;
   const pend = ORDERS.filter((o) => o.status === 'pending').length;
   const UP = ORDERS.filter((o) => o.pay === 'unpaid' && o.status !== 'cancel'), unp = UP.length, unpAmt = UP.reduce((t, o) => t + o.total, 0);
   const c = [
     pend && pend + ' orders waiting for confirmation',
+    rvn && rvn + ' reservations today',
     unp && unp + ' unpaid orders (' + N(unpAmt) + ')',
     low && low + ' items low or out of stock'
   ].filter(Boolean);
@@ -566,6 +568,33 @@ $('#f-s').ph.addEventListener('input', (e) => {
   $('#cf').textContent = c ? 'Returning customer: ' + (c.orders || 0) + ' orders so far.' : '';
   if (c) { if (!F.c.value.trim() && c.name) F.c.value = c.name; if (!F.ad.value.trim() && c.address) F.ad.value = c.address; }
 });
+
+let RV = [];
+const RVS = [['booked', 'Booked'], ['seated', 'Seated'], ['done', 'Completed'], ['noshow', 'No-show'], ['cancel', 'Cancelled']];
+const rvList = () => {
+  const L = RV.filter(brOK), now = Date.now(), dk = (d) => d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(), t0 = dk(new Date()), t1 = dk(new Date(now + 864e5));
+  let h = '<h2>Reservations</h2><p class="foot">' + L.filter((r) => r.status === 'booked').length + ' booked · today and upcoming</p>', last = '';
+  L.forEach((r) => {
+    const k = dk(r.at);
+    if (k !== last) { last = k; h += `<h3 style="margin-top:1rem">${k === t0 ? 'Today' : k === t1 ? 'Tomorrow' : r.at.toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'short' })}</h3>`; }
+    const tm = r.at.toLocaleTimeString('en-NG', { hour: 'numeric', minute: '2-digit' }), late = r.status === 'booked' && r.at.getTime() < now - 15 * 60000;
+    const msg = encodeURIComponent(`Hello ${r.name}, this is ${REST.name || 'the restaurant'} confirming your table for ${r.guests} on ${r.at.toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'short' })} at ${tm}. See you then!`);
+    h += `<div class="card" style="margin-top:.5rem"><p><b>${tm}</b> · ${esc(r.name)} · ${r.guests} guests ${late ? '<span class="b low">Overdue</span>' : ''}</p>
+      <p class="foot">${r.phone ? `<a href="tel:${esc(r.phone)}">${esc(r.phone)}</a> · ` : ''}${esc(nb(r.branch))}${r.note ? ' · ' + esc(r.note) : ''}</p>
+      <div class="dacts" style="margin-top:.5rem;align-items:center;flex-wrap:wrap"><select data-vs="${r.id}" aria-label="Status"${CAN.sell ? '' : ' disabled'}>${RVS.map((s) => `<option value="${s[0]}"${s[0] === r.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select>${r.phone && r.status === 'booked' ? `<a class="btn o" style="width:auto;display:inline-block;text-decoration:none" target="_blank" rel="noopener" href="${esc(wa(r.phone))}?text=${msg}">WhatsApp reminder</a>` : ''}</div></div>`;
+  });
+  $('#rv').innerHTML = h + (L.length ? '' : '<p class="foot" style="margin-top:.8rem">No upcoming reservations. Tap “New reservation” to add one.</p>');
+};
+$('#bv').addEventListener('click', (e) => { e.preventDefault(); rvList(); sd.classList.remove('open'); dlg('#d-v').showModal(); });
+$('#nv').addEventListener('click', () => { const F = $('#f-v'), d = new Date(); F.reset(); F.d.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); $('#e-v').textContent = ''; dlg('#d-v2').showModal(); });
+$('#rv').addEventListener('change', (e) => { const id = e.target.dataset.vs; if (id) updateDoc(doc(col('reservations'), id), { status: e.target.value }).catch(() => toast('Not allowed for your role.')); });
+save('#f-v', '#e-v', async (f) => {
+  const at = new Date(f.d + 'T' + f.t), g = Math.round(+f.g);
+  if (isNaN(at)) throw new Error('Choose a valid date and time.');
+  if (at.getTime() < Date.now() - 15 * 60000) throw new Error('That time has already passed.');
+  if (!(g >= 1)) throw new Error('Enter the number of guests.');
+  await addDoc(col('reservations'), { name: f.n.trim(), phone: f.ph.trim(), guests: g, at: Timestamp.fromDate(at), note: f.nt.trim(), status: 'booked', branch: f.b || BRANCHES[0], by: ME.uid, created: serverTimestamp() });
+});
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -575,7 +604,7 @@ onAuthStateChanged(auth, async (u) => {
   ME = { uid: u.uid, ...p.data() }; RID = ME.rid;
   const r = ME.role;
   CAN = { see: ['owner', 'manager', 'viewer'].includes(r), edit: r !== 'viewer', money: ['owner', 'manager'].includes(r), sell: ['owner', 'manager', 'cashier', 'waiter'].includes(r) };
-  $('#bs').hidden = !CAN.sell;
+  $('#bs').hidden = !CAN.sell; $('#nv').hidden = !CAN.sell;
   document.querySelectorAll('[data-mgr]').forEach((x) => x.hidden = !CAN.money);
   document.querySelectorAll('[data-see]').forEach((x) => x.hidden = !CAN.see);
   document.querySelectorAll('[data-own]').forEach((x) => x.hidden = r !== 'owner');
@@ -586,6 +615,7 @@ onAuthStateChanged(auth, async (u) => {
   onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
   if (['owner', 'manager'].includes(r)) onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
   onSnapshot(doc(db, 'restaurants', RID), (d) => { REST = d.data() || {}; applySettings(); }, console.error);
+  onSnapshot(query(col('reservations'), where('at', '>=', Timestamp.fromDate(new Date(TD.getFullYear(), TD.getMonth(), TD.getDate()))), orderBy('at'), limit(300)), (s) => { RV = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); if ($('#d-v').open) rvList(); body(); }, console.error);
   onSnapshot(col('customers'), (s) => { CUST = s.docs.map((d) => ({ id: d.id, ...d.data() })); if ($('#d-u').open) cuList(); }, console.error);
   sub();
 });

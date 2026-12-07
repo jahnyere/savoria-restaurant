@@ -101,3 +101,4 @@ details.card summary{cursor:pointer}details.card[open] summary{margin-bottom:.2r
 #d-l,#d-e{width:min(520px,calc(100vw - 1.5rem))}#rll table{min-width:0}
 @media print{#d-l{position:static;width:100%;max-height:none;padding:0;background:#fff}#d-l .dacts{display:none}}
 #d-u{width:min(520px,calc(100vw - 1.5rem))}
+#d-v,#d-v2{width:min(560px,calc(100vw - 1.5rem))}#rv select{flex:1;min-width:0}
