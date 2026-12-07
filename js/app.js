@@ -328,10 +328,11 @@ $('#sk').addEventListener('click', (e) => {
   if (v !== null && v.trim() !== '' && +v >= 0) updateDoc(doc(col('stock'), id), { qty: +v });
 });
 
-$('#bm').addEventListener('click', (e) => { e.preventDefault(); $('#f-m').reset(); $('#e-m').textContent = ''; menuList(); sd.classList.remove('open'); dlg('#d-m').showModal(); });
+const endEdit = () => { const F = $('#f-m'); F.reset(); F.i.value = ''; $('#sv-m').textContent = 'Save dish'; };
+$('#bm').addEventListener('click', (e) => { e.preventDefault(); endEdit(); $('#e-m').textContent = ''; menuList(); sd.classList.remove('open'); dlg('#d-m').showModal(); });
 $('#ml').addEventListener('click', (e) => {
   const t = e.target, F = $('#f-m');
-  if (t.dataset.e) { const m = MENU.find((x) => x.id === t.dataset.e); F.i.value = m.id; F.n.value = m.name; F.p.value = m.price; F.n.focus(); }
+  if (t.dataset.e) { const m = MENU.find((x) => x.id === t.dataset.e); F.i.value = m.id; $('#sv-m').textContent = 'Update dish'; F.n.value = m.name; F.p.value = m.price; F.n.focus(); }
   if (t.dataset.h) { const m = MENU.find((x) => x.id === t.dataset.h); updateDoc(doc(col('menu'), m.id), { active: m.active === false }).catch(() => toast('Not allowed for your role.')); }
 });
 $('#f-m').addEventListener('submit', async (e) => {
@@ -340,7 +341,7 @@ $('#f-m').addEventListener('submit', async (e) => {
   try {
     const d = { name: f.n.trim(), price: p };
     if (f.i) await updateDoc(doc(col('menu'), f.i), d); else await addDoc(col('menu'), { ...d, active: true, branch: 'main' });
-    e.target.reset(); $('#e-m').textContent = ''; toast('Saved');
+    endEdit(); $('#e-m').textContent = ''; toast('Saved');
   } catch (x) { console.error(x); $('#e-m').textContent = 'Could not save. Try again.'; }
 });
 
