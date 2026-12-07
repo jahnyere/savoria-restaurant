@@ -1,11 +1,11 @@
 
 import { app, auth, db } from "./firebase.js";
 import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { collection, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, orderBy, limit, Timestamp, serverTimestamp }
+import { collection, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, where, orderBy, limit, Timestamp, serverTimestamp, increment, writeBatch }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { onAuthStateChanged, signOut, getAuth, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
-let CUR = '₦', BRANCHES = ['Main branch'], BSEL = 'all', RO = [], RS = [], REST = {}, BRLOC = {};
+let CUR = '₦', BRANCHES = ['Main branch'], BSEL = 'all', RO = [], RS = [], RK = [], REST = {}, BRLOC = {};
 const $ = (s) => document.querySelector(s),
   N = (n) => (n < 0 ? '-' : '') + CUR + Math.abs(n).toLocaleString('en-NG');
 
@@ -99,14 +99,14 @@ function body() {
     : '<span class="chip" style="border-left-color:#1D5A37">Nothing needs attention</span>';
 
   $('#ot').innerHTML = ORDERS.length ? ORDERS.slice(0, 50).map((o) => `<tr>
-    <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small></td><td>${esc(o.customer || 'Walk-in')}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
-    <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
+    <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small><br><button class="sm" data-rc="${o.id}">Receipt</button></td><td>${esc(o.customer || 'Walk-in')}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
+    <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>${o.ref ? '<br><small class="foot">Ref ' + esc(o.ref) + '</small>' : ''}` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
     <td><select data-st="${o.id}" aria-label="Order status"${CAN.edit ? '' : ' disabled'}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')
     : '<tr><td colspan="6"><p class="foot">No transactions in this period. Tap “New sale” to record one.</p></td></tr>';
 
   $('#sk').innerHTML = STOCK.length ? STOCK.map((s) => {
     const pct = Math.min(100, s.reorder ? Math.round(s.qty / (s.reorder * 3) * 100) : 100), lo = s.qty <= s.reorder;
-    return `<div><p><span>${esc(s.name)}</span><span><b>${s.qty} ${esc(s.unit)}</b> ${s.qty <= 0 ? '<span class="b out">Out</span>' : lo ? '<span class="b low">Low</span>' : ''}${CAN.money ? ` <button class="sm" data-q="${s.id}">Update</button>` : ''}</span></p><div class="bar"><i class="${lo ? 'w' : ''}" style="width:${pct}%"></i></div></div>`;
+    return `<div><p><span>${esc(s.name)}${BSEL === 'all' && BRANCHES.length > 1 ? ' <small class="foot">· ' + esc(nb(s.branch)) + '</small>' : ''}</span><span><b>${Math.round(s.qty * 100) / 100} ${esc(s.unit)}</b> ${s.qty <= 0 ? '<span class="b out">Out</span>' : lo ? '<span class="b low">Low</span>' : ''}${CAN.money ? ` <button class="sm" data-q="${s.id}">Update</button>` : ''}</span></p><div class="bar"><i class="${lo ? 'w' : ''}" style="width:${pct}%"></i></div></div>`;
   }).join('') : '<p class="foot">No stock items yet.</p>';
 
   const by = {};
@@ -283,7 +283,8 @@ $('#mg').addEventListener('click', (e) => {
   else { const em = [...$('#its').children].find((r) => !r.querySelector('input').value.trim()); if (em) em.remove(); rows(m.name, 1, m.price, true); }
   $('#tt').textContent = N(sum());
 });
-const menuList = () => { $('#ml').innerHTML = MENU.length ? MENU.map((m) => `<div class="ml"><span>${esc(m.name)} <b>${N(m.price)}</b>${m.active === false ? ' <span class="b low">Hidden</span>' : ''}</span><span><button type="button" class="sm" data-e="${m.id}">Edit</button> <button type="button" class="sm" data-h="${m.id}">${m.active === false ? 'Show' : 'Hide'}</button></span></div>`).join('') : '<p class="foot">No dishes yet. Add your first one below.</p>'; };
+const parseRecipe = (t) => { const out = []; for (const part of (t || '').split(',')) { const s = part.trim(); if (!s) continue; const m = s.match(/^(.+?)\s+(\d*\.?\d+)\s*[a-zA-Z]*$/); if (!m) return null; out.push({ name: m[1].trim(), qty: +m[2] }); } return out; };
+const menuList = () => { $('#ml').innerHTML = MENU.length ? MENU.map((m) => `<div class="ml"><span>${esc(m.name)} <b>${N(m.price)}</b>${m.recipe && m.recipe.length ? ` <small class="foot">· ${m.recipe.length} ingredients</small>` : ''}${m.active === false ? ' <span class="b low">Hidden</span>' : ''}</span><span><button type="button" class="sm" data-e="${m.id}">Edit</button> <button type="button" class="sm" data-h="${m.id}">${m.active === false ? 'Show' : 'Hide'}</button></span></div>`).join('') : '<p class="foot">No dishes yet. Add your first one below.</p>'; };
 const sum = () => [...$('#its').children].reduce((t, r) => { const i = r.querySelectorAll('input'); return t + (Math.round(+i[1].value) || 0) * (Math.round(+i[2].value) || 0); }, 0);
 $('#its').addEventListener('input', () => $('#tt').textContent = N(sum()));
 $('#ai').addEventListener('click', () => rows());
@@ -295,8 +296,8 @@ $('#its').addEventListener('click', (e) => {
   else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
   $('#tt').textContent = N(sum());
 });
-$('#bs').addEventListener('click', () => { $('#f-s').reset(); if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
-$('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
+$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#rfl').hidden = true; if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
+$('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#f-x').si.innerHTML = '<option value="">None</option>' + RK.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(nb(s.branch))}, ${esc(s.unit)})</option>`).join(''); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
 $('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
 
 const save = (id, err, fn) => $(id).addEventListener('submit', async (e) => {
@@ -311,21 +312,48 @@ save('#f-s', '#e-s', async (f) => {
   const items = [...$('#its').children].map((r) => { const i = r.querySelectorAll('input'); return { name: i[0].value.trim(), qty: Math.round(+i[1].value), price: Math.round(+i[2].value) }; }).filter((x) => x.name);
   if (!items.length || items.some((x) => !(x.qty > 0) || !(x.price >= 0))) throw new Error('Add at least one item with quantity and price.');
   if (items.reduce((t, x) => t + x.qty * x.price, 0) <= 0) throw new Error('The total is ₦0. Enter a price for each item.');
-  await addDoc(col('orders'), {
-    no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
-    pay: f.p, method: f.p === 'paid' ? f.m : '', status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: f.b || BRANCHES[0], by: ME.uid, at: serverTimestamp()
+  const br = f.b || BRANCHES[0], bt = writeBatch(db), ref = doc(col('orders')), need = {}, ded = [], paid = f.m !== 'unpaid';
+  items.forEach((i) => { const m = MENU.find((x) => x.name === i.name); ((m && m.recipe) || []).forEach((r) => { const k = r.name.toLowerCase(); need[k] = (need[k] || 0) + r.qty * i.qty; }); });
+  Object.entries(need).forEach(([k, q]) => {
+    const s = RK.find((x) => nb(x.branch) === br && x.name.trim().toLowerCase() === k), qq = Math.round(q * 1000) / 1000;
+    if (s) { ded.push({ s: s.id, q: qq }); bt.update(doc(col('stock'), s.id), { qty: increment(-qq) }); }
   });
+  bt.set(ref, {
+    no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
+    pay: paid ? 'paid' : 'unpaid', method: paid ? f.m : '', ref: paid ? (f.rf || '').trim() : '', ded, restored: false,
+    status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: br, by: ME.uid, at: serverTimestamp()
+  });
+  await bt.commit();
 });
 save('#f-x', '#e-x', async (f) => {
   const a = Math.round(+f.a); if (!(a > 0)) throw new Error('Enter a valid amount.');
-  await addDoc(col('expenses'), { kind: f.k, supplier: f.s.trim(), item: f.i.trim(), amount: a, branch: f.b || BRANCHES[0], by: ME.uid, at: serverTimestamp() });
+  const bt = writeBatch(db), q = +f.sq;
+  bt.set(doc(col('expenses')), { kind: f.k, supplier: f.s.trim(), item: f.i.trim(), amount: a, branch: f.b || BRANCHES[0], by: ME.uid, at: serverTimestamp() });
+  if (f.si && q > 0) bt.update(doc(col('stock'), f.si), { qty: increment(q) });
+  await bt.commit();
 });
 save('#f-k', '#e-k', async (f) => {
-  await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, branch: 'main' });
+  await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, branch: f.b || BRANCHES[0] });
 });
 
-$('#ot').addEventListener('change', (e) => { const id = e.target.dataset.st; if (id) updateDoc(doc(col('orders'), id), { status: e.target.value }).catch(() => toast('Not allowed for your role.')); });
-$('#ot').addEventListener('click', (e) => { const id = e.target.dataset.pay; if (!id) return; const m = prompt('Paid by? Cash, Transfer, POS or Card', 'Cash'); if (m) updateDoc(doc(col('orders'), id), { pay: 'paid', method: m.trim().slice(0, 12) }).catch(() => toast('Not allowed for your role.')); });
+async function setStatus(id, st) {
+  const o = RO.find((x) => x.id === id); if (!o) return;
+  const bt = writeBatch(db), ded = o.ded || [], was = o.status === 'cancel', upd = { status: st };
+  if (ded.length && st === 'cancel' && !was) { ded.forEach((d) => bt.update(doc(col('stock'), d.s), { qty: increment(d.q) })); upd.restored = true; }
+  if (ded.length && st !== 'cancel' && was && o.restored) { ded.forEach((d) => bt.update(doc(col('stock'), d.s), { qty: increment(-d.q) })); upd.restored = false; }
+  bt.update(doc(col('orders'), id), upd);
+  try { await bt.commit(); } catch (e) { console.error(e); toast('Not allowed for your role.'); }
+}
+$('#ot').addEventListener('change', (e) => { const id = e.target.dataset.st; if (id) setStatus(id, e.target.value); });
+$('#ot').addEventListener('click', (e) => {
+  const rc = e.target.dataset.rc;
+  if (rc) { const o = RO.find((x) => x.id === rc); if (o) { rcpt(o); dlg('#d-c').showModal(); } return; }
+  const id = e.target.dataset.pay; if (!id) return;
+  const m = prompt('Paid by? Cash, Transfer, POS or Card', 'Cash'); if (!m) return;
+  const k = ['Cash', 'Transfer', 'POS', 'Card'].find((x) => x.toLowerCase() === m.trim().toLowerCase()) || m.trim().slice(0, 12);
+  const rf = k === 'Cash' ? '' : (prompt('Reference (optional): transfer ref, or last 4 digits of card', '') || '').trim().slice(0, 40);
+  updateDoc(doc(col('orders'), id), { pay: 'paid', method: k, ref: rf }).catch(() => toast('Not allowed for your role.'));
+});
 $('#sk').addEventListener('click', (e) => {
   const id = e.target.dataset.q, s = STOCK.find((x) => x.id === id); if (!s) return;
   const v = prompt('New quantity for ' + s.name + ' (' + s.unit + ')', s.qty);
@@ -336,14 +364,15 @@ const endEdit = () => { const F = $('#f-m'); F.reset(); F.i.value = ''; $('#sv-m
 $('#bm').addEventListener('click', (e) => { e.preventDefault(); endEdit(); $('#e-m').textContent = ''; menuList(); sd.classList.remove('open'); dlg('#d-m').showModal(); });
 $('#ml').addEventListener('click', (e) => {
   const t = e.target, F = $('#f-m');
-  if (t.dataset.e) { const m = MENU.find((x) => x.id === t.dataset.e); F.i.value = m.id; $('#sv-m').textContent = 'Update dish'; F.n.value = m.name; F.p.value = m.price; F.n.focus(); }
+  if (t.dataset.e) { const m = MENU.find((x) => x.id === t.dataset.e); F.i.value = m.id; $('#sv-m').textContent = 'Update dish'; F.n.value = m.name; F.r.value = (m.recipe || []).map((r) => r.name + ' ' + r.qty).join(', '); F.p.value = m.price; F.n.focus(); }
   if (t.dataset.h) { const m = MENU.find((x) => x.id === t.dataset.h); updateDoc(doc(col('menu'), m.id), { active: m.active === false }).catch(() => toast('Not allowed for your role.')); }
 });
 $('#f-m').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), p = Math.round(+f.p);
   if (!f.n.trim() || !(p > 0)) { $('#e-m').textContent = 'Enter a dish name and a price above ₦0.'; return; }
   try {
-    const d = { name: f.n.trim(), price: p };
+    const rec = parseRecipe(f.r); if (!rec) { $('#e-m').textContent = 'Write ingredients like: Rice 0.3, Chicken 0.2'; return; }
+    const d = { name: f.n.trim(), price: p, recipe: rec };
     if (f.i) await updateDoc(doc(col('menu'), f.i), d); else await addDoc(col('menu'), { ...d, active: true, branch: 'main' });
     endEdit(); $('#e-m').textContent = ''; toast('Saved');
   } catch (x) { console.error(x); $('#e-m').textContent = 'Could not save. Try again.'; }
@@ -380,7 +409,7 @@ $('#f-t').addEventListener('submit', async (e) => {
 // Branches, settings and reports.
 const nb = (b) => (!b || b === 'main') ? BRANCHES[0] : b;
 const brOK = (o) => BSEL === 'all' || nb(o.branch) === BSEL;
-const applyBr = () => { ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); kp(); body(); };
+const applyBr = () => { ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); STOCK = RK.filter(brOK); kp(); body(); };
 const applySettings = () => {
   CUR = REST.currency || '₦';
   const L = (REST.branches && REST.branches.length ? REST.branches : ['Main branch']).map((b) => typeof b === 'string' ? { name: b, location: '' } : b);
@@ -446,6 +475,18 @@ function rpt() {
 $('#br').addEventListener('click', (e) => { e.preventDefault(); rpt(); sd.classList.remove('open'); dlg('#d-p').showModal(); });
 $('#pb').addEventListener('click', () => window.print());
 
+
+const rcpt = (o) => {
+  const b = nb(o.branch), L = BRLOC[b] ? ' · ' + esc(BRLOC[b]) : '';
+  $('#rc').innerHTML = `<h2 style="text-align:center">${esc(REST.name || 'Restaurant')}</h2><p class="foot" style="text-align:center">${esc(b)}${L}</p>
+  <p style="margin:.8rem 0">Receipt <b>${esc(o.no)}</b><br>${o.at.toLocaleString('en-NG')}<br>Customer: ${esc(o.customer || 'Walk-in')} · ${esc(o.type)}</p>
+  <div class="tw"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>${(o.items || []).map((i) => `<tr><td>${esc(i.name)}</td><td>${i.qty}</td><td>${N(i.price)}</td><td>${N(i.qty * i.price)}</td></tr>`).join('')}</tbody></table></div>
+  <div class="tot">${N(o.total)}</div>
+  <p style="margin-top:.6rem">${o.pay === 'paid' ? `<b>PAID</b> · ${esc(o.method)}${o.ref ? ' · Ref ' + esc(o.ref) : ''}` : '<b>NOT PAID YET</b>'}</p>
+  <p class="foot" style="margin-top:.6rem">Thank you for your order.</p>`;
+};
+$('#pc').addEventListener('click', () => window.print());
+$('#pm2').addEventListener('change', (e) => { const need = !['Cash', 'unpaid'].includes(e.target.value); $('#rfl').hidden = !need; });
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -462,7 +503,7 @@ onAuthStateChanged(auth, async (u) => {
   document.body.classList.remove('auth-checking');
   $('#who').textContent = (u.email || u.displayName || 'Signed in') + ' · ' + r;
   $('#dt').textContent = new Date().toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  onSnapshot(col('stock'), (s) => { STOCK = s.docs.map((d) => ({ id: d.id, ...d.data() })); body(); }, console.error);
+  onSnapshot(col('stock'), (s) => { RK = s.docs.map((d) => ({ id: d.id, ...d.data() })); applyBr(); }, console.error);
   onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
   if (r === 'owner') onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
   onSnapshot(doc(db, 'restaurants', RID), (d) => { REST = d.data() || {}; applySettings(); }, console.error);

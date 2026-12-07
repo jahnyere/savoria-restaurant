@@ -95,3 +95,5 @@ label[hidden]{display:none}#bsel{padding:.5rem .7rem}
 @media print{body{background:#fff}.shell,.toast{display:none!important}#d-p{position:static;width:100%;max-height:none;padding:0;background:#fff}#d-p .dacts{display:none}}
 .r2{display:grid;grid-template-columns:1fr 1.4fr 34px;gap:.4rem;align-items:center}.r2 input{min-width:0;padding:.55rem}
 details.card summary{cursor:pointer}details.card[open] summary{margin-bottom:.2rem}
+#d-c{width:min(420px,calc(100vw - 1.5rem))}#rc table{min-width:0}
+@media print{#d-c{position:static;width:100%;max-height:none;padding:0;background:#fff}#d-c .dacts{display:none}}
