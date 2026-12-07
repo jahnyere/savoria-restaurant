@@ -90,3 +90,6 @@ select{font:inherit;padding:.45rem .6rem;border:1px solid #cdbb9d;border-radius:
 .qb{font:inherit;border:1px solid #cdbb9d;background:#fff;border-radius:8px;width:30px;height:34px;flex:none;cursor:pointer}.qb:hover{background:var(--sand)}
 .hd{font-size:.75rem;color:var(--mute);margin-bottom:-.3rem}
 .tot:before{content:"Total  ";font:500 .9rem 'DM Sans',system-ui,sans-serif;color:var(--mute)}
+label[hidden]{display:none}#bsel{padding:.5rem .7rem}
+#d-p{width:min(720px,calc(100vw - 1.5rem))}.rg{display:grid;gap:1rem}
+@media print{body{background:#fff}.shell,.toast{display:none!important}#d-p{position:static;width:100%;max-height:none;padding:0;background:#fff}#d-p .dacts{display:none}}

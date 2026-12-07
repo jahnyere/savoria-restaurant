@@ -5,8 +5,9 @@ import { collection, doc, getDoc, setDoc, addDoc, updateDoc, onSnapshot, query, 
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { onAuthStateChanged, signOut, getAuth, createUserWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
+let CUR = '₦', BRANCHES = ['Main branch'], BSEL = 'all', RO = [], RS = [], REST = {};
 const $ = (s) => document.querySelector(s),
-  N = (n) => '₦' + n.toLocaleString('en-NG');
+  N = (n) => (n < 0 ? '-' : '') + CUR + Math.abs(n).toLocaleString('en-NG');
 
 const go = () => location.replace('login.html');
 const D = (y, m, d) => new Date(y, m, d, 12);
@@ -75,7 +76,7 @@ function kp() {
 
   $('#k').innerHTML =
     row('Sales', N(s), n ? 'Money in from orders' : 'No sales in this period') +
-    (CAN.money ? row('Money out', N(o), o ? 'Purchases and expenses' : 'Nothing recorded') +
+    (CAN.see ? row('Money out', N(o), o ? 'Purchases and expenses' : 'Nothing recorded') +
     row('Estimated profit', N(s - o), s ? Math.round((s - o) / s * 100) + '% of sales' : 'Needs sales first') : '') +
     row('Orders', n, n ? 'Average ' + N(Math.round(s / n)) + ' per order' : 'No orders yet');
 }
@@ -100,7 +101,7 @@ function body() {
   $('#ot').innerHTML = ORDERS.length ? ORDERS.slice(0, 50).map((o) => `<tr>
     <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small></td><td>${esc(o.customer || 'Walk-in')}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
     <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
-    <td><select data-st="${o.id}" aria-label="Order status">${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')
+    <td><select data-st="${o.id}" aria-label="Order status"${CAN.edit ? '' : ' disabled'}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')
     : '<tr><td colspan="6"><p class="foot">No transactions in this period. Tap “New sale” to record one.</p></td></tr>';
 
   $('#sk').innerHTML = STOCK.length ? STOCK.map((s) => {
@@ -255,10 +256,10 @@ function sub() {
   const rng = [where('at', '>=', Timestamp.fromDate(f)), where('at', '<', Timestamp.fromDate(t)), orderBy('at', 'desc'), limit(500)];
   const fail = (e) => { console.error(e); toast('Could not load some data.'); };
   unsubs.push(onSnapshot(query(col('orders'), ...rng), (s) => {
-    ORDERS = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); kp(); body();
+    RO = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); applyBr();
   }, fail));
-  if (CAN.money) unsubs.push(onSnapshot(query(col('expenses'), ...rng), (s) => {
-    SPEND = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); kp();
+  if (CAN.see) unsubs.push(onSnapshot(query(col('expenses'), ...rng), (s) => {
+    RS = s.docs.map((d) => ({ id: d.id, ...d.data(), at: d.data().at.toDate() })); applyBr();
   }, fail));
   kp(); body();
 }
@@ -294,7 +295,7 @@ $('#its').addEventListener('click', (e) => {
   else b.parentElement.querySelectorAll('input').forEach((i, n) => i.value = n === 1 ? 1 : '');
   $('#tt').textContent = N(sum());
 });
-$('#bs').addEventListener('click', () => { $('#f-s').reset(); $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
+$('#bs').addEventListener('click', () => { $('#f-s').reset(); if (BSEL !== 'all') $('#f-s').b.value = BSEL; $('#its').innerHTML = ''; grid(); if (!live().length) rows(); $('#tt').textContent = N(0); $('#e-s').textContent = ''; dlg('#d-s').showModal(); });
 $('#bx').addEventListener('click', () => { $('#f-x').reset(); $('#e-x').textContent = ''; dlg('#d-x').showModal(); });
 $('#bk').addEventListener('click', () => { $('#f-k').reset(); $('#e-k').textContent = ''; dlg('#d-k').showModal(); });
 
@@ -312,12 +313,12 @@ save('#f-s', '#e-s', async (f) => {
   if (items.reduce((t, x) => t + x.qty * x.price, 0) <= 0) throw new Error('The total is ₦0. Enter a price for each item.');
   await addDoc(col('orders'), {
     no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
-    pay: f.p, method: f.p === 'paid' ? f.m : '', status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: 'main', by: ME.uid, at: serverTimestamp()
+    pay: f.p, method: f.p === 'paid' ? f.m : '', status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: f.b || BRANCHES[0], by: ME.uid, at: serverTimestamp()
   });
 });
 save('#f-x', '#e-x', async (f) => {
   const a = Math.round(+f.a); if (!(a > 0)) throw new Error('Enter a valid amount.');
-  await addDoc(col('expenses'), { kind: f.k, supplier: f.s.trim(), item: f.i.trim(), amount: a, branch: 'main', by: ME.uid, at: serverTimestamp() });
+  await addDoc(col('expenses'), { kind: f.k, supplier: f.s.trim(), item: f.i.trim(), amount: a, branch: f.b || BRANCHES[0], by: ME.uid, at: serverTimestamp() });
 });
 save('#f-k', '#e-k', async (f) => {
   await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, branch: 'main' });
@@ -349,7 +350,7 @@ $('#f-m').addEventListener('submit', async (e) => {
 });
 
 let STAFF = [];
-const ROLES = { manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter', kitchen: 'Kitchen', rider: 'Rider' };
+const ROLES = { viewer: 'Viewer', manager: 'Manager', cashier: 'Cashier', waiter: 'Waiter', kitchen: 'Kitchen', rider: 'Rider' };
 const staffList = () => {
   const L = STAFF.filter((s) => s.id !== ME.uid && s.role !== 'owner');
   $('#tl').innerHTML = L.length ? L.map((s) => `<div class="ml"><span><b>${esc(s.name || s.email)}</b>${s.active === false ? ' <span class="b low">Disabled</span>' : ''}<br><small class="foot">${esc(s.email)}</small></span><span><select data-r="${s.id}" aria-label="Role">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}"${k === s.role ? ' selected' : ''}>${v}</option>`).join('')}</select> <button type="button" class="sm" data-a="${s.id}">${s.active === false ? 'Enable' : 'Disable'}</button></span></div>`).join('') : '<p class="foot">No staff yet. Add your first person below.</p>';
@@ -375,6 +376,55 @@ $('#f-t').addEventListener('submit', async (e) => {
   await signOut(a2).catch(() => {}); await deleteApp(sec).catch(() => {}); btn.disabled = false;
 });
 
+
+// Branches, settings and reports.
+const nb = (b) => (!b || b === 'main') ? BRANCHES[0] : b;
+const brOK = (o) => BSEL === 'all' || nb(o.branch) === BSEL;
+const applyBr = () => { ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); kp(); body(); };
+const applySettings = () => {
+  CUR = REST.currency || '₦';
+  BRANCHES = REST.branches && REST.branches.length ? REST.branches : ['Main branch'];
+  $('#bn').textContent = REST.name || 'Restaurant'; document.title = 'Dashboard | ' + (REST.name || 'Restaurant');
+  const o = BRANCHES.map((b) => `<option>${esc(b)}</option>`).join('');
+  if (BSEL !== 'all' && !BRANCHES.includes(BSEL)) BSEL = 'all';
+  $('#bsel').innerHTML = '<option value="all">All branches</option>' + o; $('#bsel').value = BSEL; $('#bsel').hidden = BRANCHES.length < 2;
+  document.querySelectorAll('select[name=b]').forEach((s) => { s.innerHTML = o; s.closest('label').hidden = BRANCHES.length < 2; });
+  applyBr(); grid(); menuList();
+};
+$('#bsel').addEventListener('change', (e) => { BSEL = e.target.value; applyBr(); });
+$('#bz').addEventListener('click', (e) => { e.preventDefault(); const F = $('#f-r'); F.n.value = REST.name || ''; F.c.value = CUR; F.b.value = BRANCHES.join(', '); $('#e-r').textContent = ''; sd.classList.remove('open'); dlg('#d-r').showModal(); });
+$('#f-r').addEventListener('submit', async (e) => {
+  e.preventDefault(); const F = e.target, br = [...new Set(F.b.value.split(',').map((x) => x.trim()).filter(Boolean))];
+  if (!F.n.value.trim() || !F.c.value.trim() || !br.length) { $('#e-r').textContent = 'Enter a name, a currency symbol and at least one branch.'; return; }
+  try { await updateDoc(doc(db, 'restaurants', RID), { name: F.n.value.trim(), currency: F.c.value.trim(), branches: br }); F.closest('dialog').close(); toast('Settings saved'); }
+  catch (x) { console.error(x); $('#e-r').textContent = 'Could not save. Check that the new rules are published.'; }
+});
+
+const grp = (arr, kf, vf) => { const m = {}; arr.forEach((x) => { const k = kf(x); m[k] = (m[k] || 0) + vf(x); }); return Object.entries(m); };
+const lst = (rows, fv, max = 8) => { const R = rows.slice(0, max), t = Math.max(1, ...R.map((r) => r[1])); return R.length ? R.map(([k, v]) => `<div><p><span>${esc(k)}</span><b>${fv(v)}</b></p><div class="bar"><i style="width:${Math.round(v / t * 100)}%"></i></div></div>`).join('') : '<p class="foot">Nothing recorded in this period.</p>'; };
+const top = (rows) => rows.sort((a, b) => b[1] - a[1]);
+function rpt() {
+  const O = ORDERS.filter((o) => o.status !== 'cancel'), s = O.reduce((t, o) => t + o.total, 0), n = O.length;
+  const paid = O.filter((o) => o.pay === 'paid').reduce((t, o) => t + o.total, 0), mo = SPEND.reduce((t, x) => t + x.amount, 0);
+  const it = []; O.forEach((o) => (o.items || []).forEach((i) => it.push(i)));
+  const day = (o) => o.at.getFullYear() + '-' + String(o.at.getMonth() + 1).padStart(2, '0') + '-' + String(o.at.getDate()).padStart(2, '0');
+  const days = grp(O, day, (o) => o.total).sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-31).map(([k, v]) => [new Date(k + 'T12:00').toLocaleDateString('en-NG', { day: 'numeric', month: 'short' }), v]);
+  const sec = (t, h) => `<section class="card"><h2>${t}</h2><div class="st">${h}</div></section>`, M = (v) => N(v);
+  $('#rp').innerHTML = `<h2>Sales report</h2><p class="foot">${esc($('#drl').textContent)}${BSEL !== 'all' ? ' · ' + esc(BSEL) : ''}</p>
+  <div class="kpis" style="margin:.8rem 0">${row('Sales', N(s), n + ' orders')}${row('Average order', N(n ? Math.round(s / n) : 0), 'per order')}${row('Paid', N(paid), 'Unpaid ' + N(s - paid))}${CAN.see ? row('Money out', N(mo), 'Profit ' + N(s - mo)) : ''}</div>
+  <div class="rg">${sec('Best sellers (plates sold)', lst(top(grp(it, (i) => i.name, (i) => i.qty)), (v) => v + ' sold'))}
+  ${sec('Best sellers (money made)', lst(top(grp(it, (i) => i.name, (i) => i.qty * i.price)), M))}
+  ${sec('Sales by day', lst(days, M, 31))}
+  ${sec('Sales by order type', lst(top(grp(O, (o) => o.type, (o) => o.total)), M))}
+  ${sec('Payments by method', lst(top(grp(O.filter((o) => o.pay === 'paid'), (o) => o.method || 'Other', (o) => o.total)), M))}
+  ${BRANCHES.length > 1 && BSEL === 'all' ? sec('Sales by branch', lst(top(grp(O, (o) => nb(o.branch), (o) => o.total)), M)) : ''}
+  ${CAN.see ? sec('Spending by supplier', lst(top(grp(SPEND, (x) => x.supplier || x.item, (x) => x.amount)), M)) : ''}
+  ${CAN.see ? sec('Purchases and expenses', lst(top(grp(SPEND, (x) => x.kind === 'purchase' ? 'Supplier purchases' : 'Other expenses', (x) => x.amount)), M)) : ''}</div>
+  <p class="foot">Based on the date range chosen at the top of the dashboard. Cancelled orders are left out.</p>`;
+}
+$('#br').addEventListener('click', (e) => { e.preventDefault(); rpt(); sd.classList.remove('open'); dlg('#d-p').showModal(); });
+$('#pb').addEventListener('click', () => window.print());
+
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
@@ -383,9 +433,10 @@ onAuthStateChanged(auth, async (u) => {
   if (!p || !p.exists() || p.data().active === false) { await signOut(auth); return location.replace('login.html?denied=1'); }
   ME = { uid: u.uid, ...p.data() }; RID = ME.rid;
   const r = ME.role;
-  CAN = { money: ['owner', 'manager'].includes(r), sell: ['owner', 'manager', 'cashier', 'waiter'].includes(r) };
+  CAN = { see: ['owner', 'manager', 'viewer'].includes(r), edit: r !== 'viewer', money: ['owner', 'manager'].includes(r), sell: ['owner', 'manager', 'cashier', 'waiter'].includes(r) };
   $('#bs').hidden = !CAN.sell;
   document.querySelectorAll('[data-mgr]').forEach((x) => x.hidden = !CAN.money);
+  document.querySelectorAll('[data-see]').forEach((x) => x.hidden = !CAN.see);
   document.querySelectorAll('[data-own]').forEach((x) => x.hidden = r !== 'owner');
   document.body.classList.remove('auth-checking');
   $('#who').textContent = (u.email || u.displayName || 'Signed in') + ' · ' + r;
@@ -393,5 +444,6 @@ onAuthStateChanged(auth, async (u) => {
   onSnapshot(col('stock'), (s) => { STOCK = s.docs.map((d) => ({ id: d.id, ...d.data() })); body(); }, console.error);
   onSnapshot(col('menu'), (s) => { MENU = s.docs.map((d) => ({ id: d.id, ...d.data() })).sort((x, y) => x.name.localeCompare(y.name)); menuList(); grid(); }, console.error);
   if (r === 'owner') onSnapshot(query(collection(db, 'users'), where('rid', '==', RID)), (s) => { STAFF = s.docs.map((d) => ({ id: d.id, ...d.data() })); staffList(); }, console.error);
+  onSnapshot(doc(db, 'restaurants', RID), (d) => { REST = d.data() || {}; applySettings(); }, console.error);
   sub();
 });
