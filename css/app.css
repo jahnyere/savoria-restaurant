@@ -104,3 +104,4 @@ details.card summary{cursor:pointer}details.card[open] summary{margin-bottom:.2r
 #d-v,#d-v2{width:min(560px,calc(100vw - 1.5rem))}#rv select{flex:1;min-width:0}
 form[hidden]{display:none}.lf a{color:var(--ember)}
 .perks{list-style:none;padding:0;margin-top:1.4rem;display:grid;gap:.6rem;color:var(--pale)}.perks li:before{content:"◆";color:var(--gold);font-size:.6rem;margin-right:.6rem;vertical-align:middle}
+#f0{display:grid;gap:.9rem;width:min(380px,100%)}#f0[hidden]{display:none}

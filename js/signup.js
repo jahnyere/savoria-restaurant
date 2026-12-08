@@ -1,5 +1,5 @@
 import { auth, db } from "./firebase.js";
-import { createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, updateProfile }
+import { createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, updateProfile, signOut }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { doc, getDoc, writeBatch, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -10,12 +10,20 @@ const go = () => location.replace('dashboard.html');
 
 // Signed in already? If a restaurant exists, go to it. Otherwise show step 2.
 onAuthStateChanged(auth, async (u) => {
-  if (!u || creating) return;
+  if (!u) { $('#f0').hidden = true; $('#f2').hidden = true; $('#f1').hidden = false; $('#n1').disabled = false; return; }
+  if (creating) return;
   let p; try { p = await getDoc(doc(db, 'users', u.uid)); } catch (e) { p = null; }
-  if (p && p.exists()) return go();
+  if (p && p.exists()) {
+    // Signed in already: say so instead of silently jumping to the dashboard.
+    $('#who0').textContent = 'You are signed in as ' + (u.email || 'this account') + '.';
+    $('#f1').hidden = true; $('#f2').hidden = true; $('#f0').hidden = false; return;
+  }
   owner = { uid: u.uid, email: u.email || '', name: owner.name || u.displayName || '' };
   $('#f1').hidden = true; $('#f2').hidden = false; $('#rn').focus();
 });
+
+$('#od').addEventListener('click', go);
+$('#so0').addEventListener('click', () => signOut(auth));
 
 $('#f1').addEventListener('submit', async (e) => {
   e.preventDefault(); say('#m1', '');
