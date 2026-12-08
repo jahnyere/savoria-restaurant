@@ -1,0 +1,35 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Create a restaurant account | Savoria Operations</title><meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fraunces:opsz,wght@9..144,500;9..144,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head><body>
+<div class="login">
+<section class="lp"><span class="brand">Savoria<i>◆</i><small>Operations</small></span>
+<h1>Set up your restaurant in two minutes.</h1>
+<p>Everything you need to run a restaurant from your phone.</p>
+<ul class="perks"><li>Sales, receipts and payments in one place</li><li>Stock that counts down by itself</li><li>Staff roles, branches and daily reports</li><li>Deliveries, customers and reservations</li></ul></section>
+<section class="lf">
+<form id="f1" novalidate>
+<p class="foot">Step 1 of 2</p><h2>Create your account</h2>
+<label>Your full name<input id="on" autocomplete="name" required></label>
+<label>Email<input id="em" type="email" autocomplete="username" required></label>
+<div class="fld"><label for="pw">Password (at least 8 characters)</label><input id="pw" type="password" autocomplete="new-password" minlength="8" required></div>
+<p class="msg" id="m1" role="alert"></p>
+<button class="btn" id="n1">Continue</button>
+<p class="or">or</p>
+<button type="button" class="btn o" id="gg">Continue with Google</button>
+<p class="foot">Already have an account? <a href="login.html"><b>Sign in</b></a></p>
+</form>
+<form id="f2" novalidate hidden>
+<p class="foot">Step 2 of 2</p><h2>Set up your restaurant</h2>
+<label>Restaurant name<input id="rn" maxlength="60" placeholder="e.g. Happy Bite" required></label>
+<label>First branch name<input id="bn1" maxlength="40" value="Main branch" required></label>
+<label>Branch location<input id="bl" maxlength="80" placeholder="e.g. Rumuola, Port Harcourt"></label>
+<label>Currency symbol<input id="cu" maxlength="4" value="₦" required></label>
+<p class="foot">You can add more branches and change all of this later in Restaurant settings.</p>
+<p class="msg" id="m2" role="alert"></p>
+<button class="btn" id="n2">Create restaurant account</button>
+</form>
+</section></div>
+<script type="module" src="js/signup.js"></script></body></html>

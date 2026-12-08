@@ -102,3 +102,5 @@ details.card summary{cursor:pointer}details.card[open] summary{margin-bottom:.2r
 @media print{#d-l{position:static;width:100%;max-height:none;padding:0;background:#fff}#d-l .dacts{display:none}}
 #d-u{width:min(520px,calc(100vw - 1.5rem))}
 #d-v,#d-v2{width:min(560px,calc(100vw - 1.5rem))}#rv select{flex:1;min-width:0}
+form[hidden]{display:none}.lf a{color:var(--ember)}
+.perks{list-style:none;padding:0;margin-top:1.4rem;display:grid;gap:.6rem;color:var(--pale)}.perks li:before{content:"◆";color:var(--gold);font-size:.6rem;margin-right:.6rem;vertical-align:middle}

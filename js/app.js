@@ -89,11 +89,10 @@ function body() {
   const low = STOCK.filter((s) => s.qty <= s.reorder).length;
   const rvn = RV.filter((r) => r.status === 'booked' && brOK(r) && r.at.toDateString() === new Date().toDateString()).length;
   const pend = ORDERS.filter((o) => o.status === 'pending').length;
-  const UP = ORDERS.filter((o) => o.pay === 'unpaid' && o.status !== 'cancel'), unp = UP.length, unpAmt = UP.reduce((t, o) => t + o.total, 0);
+  const UP = ORDERS.filter((o) => o.pay !== 'paid' && o.status !== 'cancel'), unp = UP.length, unpAmt = UP.reduce((t, o) => t + o.total, 0);
   const c = [
-    pend && pend + ' orders waiting for confirmation',
     rvn && rvn + ' reservations today',
-    unp && unp + ' unpaid orders (' + N(unpAmt) + ')',
+    unp && unp + ' orders not paid yet (' + N(unpAmt) + ')',
     low && low + ' items low or out of stock'
   ].filter(Boolean);
   $('#ch').innerHTML = c.length
@@ -102,7 +101,7 @@ function body() {
 
   $('#ot').innerHTML = ORDERS.length ? ORDERS.slice(0, 50).map((o) => `<tr>
     <td><b>${esc(o.no)}</b><br><small class="foot">${hm(o.at)}</small><br><button class="sm" data-rc="${o.id}">Receipt</button></td><td>${esc(o.customer || 'Walk-in')}${o.address ? '<br><small class="foot">' + esc(o.address) + '</small>' : ''}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td>
-    <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>${o.ref ? '<br><small class="foot">Ref ' + esc(o.ref) + '</small>' : ''}` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
+    <td>${o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>${o.ref ? '<br><small class="foot">Ref ' + esc(o.ref) + '</small>' : ''}` : o.pay === 'pending' ? `<span class="b pending">Awaiting transfer</span>${CAN.sell ? `<br><button class="sm" data-cf="${o.id}">Confirm received</button>` : ''}` : (CAN.sell ? `<button class="sm" data-pay="${o.id}">Mark paid</button>` : '<span class="b unpaid">Unpaid</span>')}</td>
     <td><select data-st="${o.id}" aria-label="Order status"${CAN.edit ? '' : ' disabled'}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select></td></tr>`).join('')
     : '<tr><td colspan="6"><p class="foot">No transactions in this period. Tap “New sale” to record one.</p></td></tr>';
 
@@ -316,7 +315,7 @@ save('#f-s', '#e-s', async (f) => {
   if (items.reduce((t, x) => t + x.qty * x.price, 0) <= 0) throw new Error('The total is ₦0. Enter a price for each item.');
   if (f.t === 'delivery' && !(f.ad || '').trim()) throw new Error('Enter the delivery address.');
   if (f.t === 'delivery' && f.m === 'unpaid') throw new Error('Delivery orders must be paid first. Choose how the customer paid.');
-  const br = f.b || BRANCHES[0], bt = writeBatch(db), ref = doc(col('orders')), need = {}, ded = [], paid = f.m !== 'unpaid';
+  const br = f.b || BRANCHES[0], bt = writeBatch(db), ref = doc(col('orders')), need = {}, ded = [], paid = !['unpaid', 'transfer_pending'].includes(f.m), pend = f.m === 'transfer_pending';
   items.forEach((i) => { const m = MENU.find((x) => x.name === i.name); ((m && m.recipe) || []).forEach((r) => { const k = r.name.toLowerCase(); need[k] = (need[k] || 0) + r.qty * i.qty; }); });
   Object.entries(need).forEach(([k, q]) => {
     const s = RK.find((x) => nb(x.branch) === br && x.name.trim().toLowerCase() === k), qq = Math.round(q * 1000) / 1000;
@@ -331,8 +330,8 @@ save('#f-s', '#e-s', async (f) => {
   }
   bt.set(ref, { ck,
     no: 'S' + Date.now().toString(36).slice(-5).toUpperCase(), customer: f.c.trim(), phone: (f.ph || '').trim(), address: (f.ad || '').trim(), type: f.t, items, total: items.reduce((t, x) => t + x.qty * x.price, 0),
-    pay: paid ? 'paid' : 'unpaid', method: paid ? f.m : '', ref: paid ? (f.rf || '').trim() : '', ded, restored: false,
-    status: f.t === 'delivery' || f.t === 'pickup' ? 'pending' : 'prep', branch: br, by: ME.uid, at: serverTimestamp()
+    pay: paid ? 'paid' : pend ? 'pending' : 'unpaid', method: paid ? f.m : pend ? 'Transfer' : '', ref: paid || pend ? (f.rf || '').trim() : '', ded, restored: false,
+    status: paid ? (f.t === 'delivery' ? 'prep' : 'done') : 'pending', branch: br, by: ME.uid, at: serverTimestamp()
   });
   await bt.commit();
 });
@@ -353,6 +352,12 @@ save('#f-k', '#e-k', async (f) => {
   await addDoc(col('stock'), { name: f.n.trim(), unit: f.u, qty: +f.q, reorder: +f.r, par: +f.pr || 0, branch: f.b || BRANCHES[0] });
 });
 
+function setPaid(o, method, ref) {
+  const upd = { pay: 'paid', method, ref };
+  if (o.status === 'pending') upd.status = o.type === 'delivery' ? 'prep' : 'done';
+  else if (o.status === 'prep' && o.type !== 'delivery') upd.status = 'done';
+  return updateDoc(doc(col('orders'), o.id), upd).catch(() => toast('Not allowed for your role.'));
+}
 async function setStatus(id, st) {
   const o = RO.find((x) => x.id === id); if (!o) return;
   const bt = writeBatch(db), ded = o.ded || [], was = o.status === 'cancel', upd = { status: st };
@@ -368,11 +373,13 @@ $('#ot').addEventListener('change', (e) => { const id = e.target.dataset.st; if 
 $('#ot').addEventListener('click', (e) => {
   const rc = e.target.dataset.rc;
   if (rc) { const o = RO.find((x) => x.id === rc); if (o) { rcpt(o); dlg('#d-c').showModal(); } return; }
-  const id = e.target.dataset.pay; if (!id) return;
+  const cf = e.target.dataset.cf;
+  if (cf) { const c = RO.find((x) => x.id === cf); if (c && confirm('Has the transfer of ' + N(c.total) + ' been received in your account?')) setPaid(c, 'Transfer', c.ref || ''); return; }
+  const o = RO.find((x) => x.id === e.target.dataset.pay); if (!o) return;
   const m = prompt('Paid by? Cash, Transfer, POS or Card', 'Cash'); if (!m) return;
   const k = ['Cash', 'Transfer', 'POS', 'Card'].find((x) => x.toLowerCase() === m.trim().toLowerCase()) || m.trim().slice(0, 12);
   const rf = k === 'Cash' ? '' : (prompt('Reference (optional): transfer ref, or last 4 digits of card', '') || '').trim().slice(0, 40);
-  updateDoc(doc(col('orders'), id), { pay: 'paid', method: k, ref: rf }).catch(() => toast('Not allowed for your role.'));
+  setPaid(o, k, rf);
 });
 $('#sk').addEventListener('click', (e) => {
   const s = STOCK.find((x) => x.id === e.target.dataset.q); if (!s) return;
@@ -507,7 +514,7 @@ const rcpt = (o) => {
   <p style="margin:.8rem 0">Receipt <b>${esc(o.no)}</b><br>${o.at.toLocaleString('en-NG')}<br>Customer: ${esc(o.customer || 'Walk-in')} · ${esc(o.type)}</p>
   <div class="tw"><table><thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Amount</th></tr></thead><tbody>${(o.items || []).map((i) => `<tr><td>${esc(i.name)}</td><td>${i.qty}</td><td>${N(i.price)}</td><td>${N(i.qty * i.price)}</td></tr>`).join('')}</tbody></table></div>
   <div class="tot">${N(o.total)}</div>
-  <p style="margin-top:.6rem">${o.pay === 'paid' ? `<b>PAID</b> · ${esc(o.method)}${o.ref ? ' · Ref ' + esc(o.ref) : ''}` : '<b>NOT PAID YET</b>'}</p>
+  <p style="margin-top:.6rem">${o.pay === 'paid' ? `<b>PAID</b> · ${esc(o.method)}${o.ref ? ' · Ref ' + esc(o.ref) : ''}` : o.pay === 'pending' ? '<b>PAYMENT PENDING</b> · waiting for the transfer to be confirmed' : '<b>NOT PAID YET</b>'}</p>
   <p class="foot" style="margin-top:.6rem">Thank you for your order.</p>`;
 };
 $('#pc').addEventListener('click', () => window.print());
@@ -526,7 +533,7 @@ const dlv = () => {
   $('#dl').innerHTML = '<h2>Deliveries</h2><p class="foot">' + esc($('#drl').textContent) + ' · open deliveries first</p>' + (L.length ? L.map((o) => `<div class="card" style="margin-top:.7rem">
     <p><b>${esc(o.no)}</b> · ${esc(o.customer || 'Customer')} · <b>${N(o.total)}</b></p>
     <p class="foot">${o.phone ? `<a href="tel:${esc(o.phone)}">${esc(o.phone)}</a> · ` : ''}${esc(o.address || 'No address')}</p>
-    <p class="foot">${o.pay === 'paid' ? 'Paid · ' + esc(o.method) : '<b>NOT PAID: do not send out until payment is confirmed</b>'}${o.riderName ? ' · Rider: ' + esc(o.riderName) : ''}</p>
+    <p class="foot">${o.pay === 'paid' ? '<b>Payment received</b> · ' + esc(o.method) : o.pay === 'pending' ? '<b>Waiting for the transfer to be confirmed</b>' : '<b>NOT PAID: do not send out until payment is confirmed</b>'}${o.riderName ? ' · Rider: ' + esc(o.riderName) : ''}</p>
     <div class="dacts" style="margin-top:.5rem;flex-wrap:wrap;align-items:center">${rider ? '' : `<select data-rd="${o.id}" aria-label="Rider"${dis}><option value="">No rider yet</option>${rd.map((r) => `<option value="${r.id}"${r.id === o.rider ? ' selected' : ''}>${esc(r.name || r.email)}</option>`).join('')}${o.rider && !rd.some((r) => r.id === o.rider) ? `<option value="${esc(o.rider)}" selected>${esc(o.riderName || 'Rider')}</option>` : ''}</select>
     <select data-ds="${o.id}" aria-label="Status"${dis}>${STS.map((s) => `<option value="${s[0]}"${s[0] === o.status ? ' selected' : ''}>${s[1]}</option>`).join('')}</select>`}${act(o)}</div></div>`).join('') : '<p class="foot" style="margin-top:.8rem">No deliveries to show in this period.</p>');
 };
@@ -595,12 +602,14 @@ save('#f-v', '#e-v', async (f) => {
   if (!(g >= 1)) throw new Error('Enter the number of guests.');
   await addDoc(col('reservations'), { name: f.n.trim(), phone: f.ph.trim(), guests: g, at: Timestamp.fromDate(at), note: f.nt.trim(), status: 'booked', branch: f.b || BRANCHES[0], by: ME.uid, created: serverTimestamp() });
 });
+$('#side').addEventListener('click', (e) => { if (e.target.closest('a[href^="#sec"]')) sd.classList.remove('open'); });
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
   let p;
   try { p = await getDoc(doc(db, 'users', u.uid)); } catch (e) { p = null; }
-  if (!p || !p.exists() || p.data().active === false) { await signOut(auth); return location.replace('login.html?denied=1'); }
+  if (p && !p.exists()) return location.replace('signup.html');   // signed in, but no restaurant yet
+  if (!p || p.data().active === false) { await signOut(auth); return location.replace('login.html?denied=1'); }
   ME = { uid: u.uid, ...p.data() }; RID = ME.rid;
   const r = ME.role;
   CAN = { see: ['owner', 'manager', 'viewer'].includes(r), edit: r !== 'viewer', money: ['owner', 'manager'].includes(r), sell: ['owner', 'manager', 'cashier', 'waiter'].includes(r) };
