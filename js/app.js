@@ -441,7 +441,7 @@ $('#f-t').addEventListener('submit', async (e) => {
 // Branches, settings and reports.
 const nb = (b) => (!b || b === 'main') ? BRANCHES[0] : b;
 const brOK = (o) => BSEL === 'all' || nb(o.branch) === BSEL;
-const applyBr = () => { if ($('#d-d').open) dlv(); ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); STOCK = RK.filter(brOK); kp(); body(); };
+const applyBr = () => { if ($('#d-d').open) dlv(); if ($('#d-o').open) olist(); ORDERS = RO.filter(brOK); SPEND = RS.filter(brOK); STOCK = RK.filter(brOK); kp(); body(); };
 const applySettings = () => {
   CUR = REST.currency || '₦';
   const L = (REST.branches && REST.branches.length ? REST.branches : ['Main branch']).map((b) => typeof b === 'string' ? { name: b, location: '' } : b);
@@ -502,7 +502,7 @@ function rpt() {
   ${sec('Payments by method', lst(top(grp(O.filter((o) => o.pay === 'paid'), (o) => o.method || 'Other', (o) => o.total)), M))}
   ${CAN.see ? sec('Spending by supplier', lst(top(grp(SPEND, (x) => x.supplier || x.item, (x) => x.amount)), M)) : ''}
   ${CAN.see ? sec('Purchases and expenses', lst(top(grp(SPEND, (x) => x.kind === 'purchase' ? 'Supplier purchases' : 'Other expenses', (x) => x.amount)), M)) : ''}</div>
-  <p class="foot">Based on the date range chosen at the top of the dashboard. Cancelled orders are left out.</p>`;
+  ${CAN.see ? '<p style="margin-top:.8rem"><button class="btn o" id="xm" type="button" style="width:auto">Export money out (CSV)</button></p>' : ''}<p class="foot">Based on the date range chosen at the top of the dashboard. Cancelled orders are left out.</p>`;
 }
 $('#br').addEventListener('click', (e) => { e.preventDefault(); rpt(); sd.classList.remove('open'); dlg('#d-p').showModal(); });
 $('#pb').addEventListener('click', () => window.print());
@@ -603,6 +603,50 @@ save('#f-v', '#e-v', async (f) => {
   await addDoc(col('reservations'), { name: f.n.trim(), phone: f.ph.trim(), guests: g, at: Timestamp.fromDate(at), note: f.nt.trim(), status: 'booked', branch: f.b || BRANCHES[0], by: ME.uid, created: serverTimestamp() });
 });
 $('#side').addEventListener('click', (e) => { if (e.target.closest('a[href^="#sec"]')) sd.classList.remove('open'); });
+
+// Orders list, search and spreadsheet export.
+const csv = (rows, name) => {
+  const q = (v) => { let s = String(v ?? ''); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\uFEFF' + rows.map((r) => r.map(q).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+};
+const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const rangeTag = () => iso(cur[0]) + '_to_' + iso(cur[1]);
+const olistData = () => {
+  const q = $('#os').value.trim().toLowerCase(), qd = q.replace(/\D/g, ''), st = $('#o-st').value, pm = $('#o-pm').value, ty = $('#o-ty').value;
+  return ORDERS.filter((o) => (!q || (o.no || '').toLowerCase().includes(q) || (o.customer || '').toLowerCase().includes(q) || (qd && (o.phone || '').replace(/\D/g, '').includes(qd)))
+    && (!st || o.status === st) && (!pm || o.pay === pm) && (!ty || o.type === ty));
+};
+function olist() {
+  const L = olistData(), sales = L.filter((o) => o.status !== 'cancel').reduce((t, o) => t + o.total, 0);
+  $('#ocnt').textContent = $('#drl').textContent + (BSEL !== 'all' ? ' · ' + BSEL : '') + ' · ' + L.length + ' orders · ' + N(sales) + ' sales (cancelled left out)';
+  const pb = (o) => o.pay === 'paid' ? `<span class="b paid">Paid · ${esc(o.method)}</span>` : o.pay === 'pending' ? '<span class="b pending">Awaiting transfer</span>' : '<span class="b unpaid">Not paid</span>';
+  $('#ol').innerHTML = L.length ? L.map((o) => `<tr><td><b>${esc(o.no)}</b><br><small class="foot">${o.at.toLocaleDateString('en-NG', { day: 'numeric', month: 'short' })} ${hm(o.at)}</small></td><td>${esc(o.customer || 'Walk-in')}${o.phone ? `<br><small class="foot">${esc(o.phone)}</small>` : ''}</td><td>${esc(o.type)}</td><td>${N(o.total)}</td><td>${pb(o)}</td><td><span class="b ${o.status}">${esc(ST[o.status] || o.status)}</span></td><td><button class="sm" data-r2="${o.id}">Receipt</button></td></tr>`).join('')
+    : '<tr><td colspan="7"><p class="foot">No orders match. Change the search or the date range at the top of the dashboard.</p></td></tr>';
+}
+const openOrders = (e) => { if (e && e.preventDefault) e.preventDefault(); sd.classList.remove('open'); olist(); dlg('#d-o').showModal(); };
+$('#bo').addEventListener('click', openOrders); $('#bo2').addEventListener('click', openOrders);
+['#os', '#o-st', '#o-pm', '#o-ty'].forEach((s) => $(s).addEventListener('input', olist));
+$('#ol').addEventListener('click', (e) => { const o = RO.find((x) => x.id === e.target.dataset.r2); if (o) { rcpt(o); dlg('#d-c').showModal(); } });
+$('#oe').addEventListener('click', () => {
+  const rows = [['Order', 'Date', 'Time', 'Branch', 'Customer', 'Phone', 'Type', 'Items', 'Total', 'Payment', 'Method', 'Reference', 'Status']];
+  olistData().forEach((o) => rows.push([o.no, iso(o.at), hm(o.at), nb(o.branch), o.customer || '', o.phone || '', o.type, (o.items || []).map((i) => i.name + ' x' + i.qty).join('; '), o.total, o.pay === 'paid' ? 'Paid' : o.pay === 'pending' ? 'Awaiting transfer' : 'Not paid', o.method || '', o.ref || '', ST[o.status] || o.status]));
+  csv(rows, 'orders_' + rangeTag() + '.csv');
+});
+$('#rp').addEventListener('click', (e) => {
+  if (e.target.id !== 'xm') return;
+  const rows = [['Date', 'Branch', 'Kind', 'Supplier or payee', 'What for', 'Amount']];
+  SPEND.forEach((x) => rows.push([iso(x.at), nb(x.branch), x.kind === 'purchase' ? 'Supplier purchase' : 'Other expense', x.supplier || '', x.item || '', x.amount]));
+  csv(rows, 'money-out_' + rangeTag() + '.csv');
+});
+
+// Install on a phone or tablet.
+let ipr = null;
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); ipr = e; if (!standalone) $('#inst').hidden = false; });
+if (/iphone|ipad|ipod/i.test(navigator.userAgent) && !standalone) $('#inst').hidden = false;
+$('#inst').addEventListener('click', async () => { if (ipr) { ipr.prompt(); ipr = null; $('#inst').hidden = true; } else alert('On iPhone or iPad: tap the Share button, then “Add to Home Screen”.'); });
 // Authentication, then check the owner has given this person access.
 onAuthStateChanged(auth, async (u) => {
   if (!u) return go();
