@@ -60,7 +60,7 @@ const PERMS = [
   ["kitchen", "Cook", "Record cooking (takes ingredients out of stock)"],
   ["counter", "Counter", "Send cooked food to the counter and count what is left there"],
   ["writeoff", "Write-off", "Write off spoilt, burnt or free food"],
-  ["moves", "Move stock", "Move stock between store, fridge and freezer"],
+  ["moves", "Move stock", "Move stock between store, kitchen, fridge and freezer"],
   ["inventory", "Inventory", "Add stock items and correct counts"],
   ["purchases", "Purchases", "Record purchases and receive deliveries"],
   ["expenses", "Expenses", "Record expenses"],
@@ -94,7 +94,17 @@ const METHODS = [["cash", "Cash", ["cash"]], ["pos", "POS", ["pos"]], ["transfer
 // Ways to pay suppliers and expenses
 const OUTPAY = [["cash", "Cash", ["cash"]], ["transfer", "Transfer", ["transfer"]], ["pos", "POS", ["pos"]], ["tr_cash", "Transfer + Cash", ["transfer", "cash"]], ["pos_cash", "POS + Cash", ["pos", "cash"]], ["tr_pos", "Transfer + POS", ["transfer", "pos"]]];
 // Where stock is kept. Store = main store room; the others are cold storage.
-const LOCS = [["store", "Store"], ["fridge", "Fridge"], ["freezer", "Freezer"]];
+// Kitchen = brought in to be cooked soon (e.g. fresh chicken from the market going straight to the pot).
+const LOCS = [["store", "Store"], ["kitchen", "Kitchen"], ["fridge", "Fridge"], ["freezer", "Freezer"]];
+const OFFSTORE = ["kitchen", "fridge", "freezer"];   // places kept in cold.*; the store holds the rest
+const COOK_ORDER = ["kitchen", "fridge", "freezer", "store"];
+// Where an item normally goes when bought. Fresh meat and fish go to the freezer unless the item says otherwise.
+const PERISH = /chicken|turkey|beef|goat|meat|croaker|catfish|tilapia|mackerel|titus|fish|snail|prawn|shrimp|gizzard|liver|sausage/i;
+const homeOf = (i) => i?.home || (i && i.cat === "Protein" && PERISH.test(i.name) && !/dry|dried|stock|smoked/i.test(i.name) ? "freezer" : "store");
+// Short note on how stock last arrived in a place: "from Freezer · 2:15 PM" or "bought · 19 Dec"
+const viaNote = (i, l) => { const v = i?.cold?.via?.[l]; if (!v || !v.t || locQ(i, l) <= 0) return "";
+  const d = new Date(v.t), today = ymd(d) === ymd(new Date()), when = today ? fTime(d) + " today" : d.toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" }) + ", " + fTime(d);
+  return `${v.f === "bought" ? "Bought" : "From " + (LOCN[v.f] || v.f).toLowerCase()} · ${when}`; };
 const LOCN = Object.fromEntries(LOCS);
 const PLAB = { cash: "Cash", pos: "POS", transfer: "Transfer" };
 const CAT_ORDER = ["Rice", "Pasta", "Swallow & soups", "Proteins", "Sides & small chops", "Drinks"];
@@ -200,18 +210,17 @@ function fq(i, q) {
 const lowAt = (i) => (i.low != null ? +i.low : (+i.reorder || 0) * per(i));   // alert level, in kitchen units
 // Items never bought yet (no stock, no cost) are not alerted as "finished".
 const isLow = (i) => i.active !== false && (+i.qty || 0) <= lowAt(i) && (lowAt(i) > 0 || +i.cost > 0) && !((+i.qty || 0) <= 0 && !(+i.cost > 0));
-// Quantity in each place. qty is the total; fridge and freezer are kept in cold.*; the store holds the rest.
-const locQ = (i, l) => { const f = Math.max(0, +i?.cold?.fridge || 0), z = Math.max(0, +i?.cold?.freezer || 0);
-  return l === "fridge" ? f : l === "freezer" ? z : r2((+i?.qty || 0) - f - z); };
+// Quantity in each place. qty is the total; kitchen, fridge and freezer are kept in cold.*; the store holds the rest.
+const locQ = (i, l) => l === "store" ? r2((+i?.qty || 0) - OFFSTORE.reduce((t, k) => t + Math.max(0, +i?.cold?.[k] || 0), 0)) : Math.max(0, +i?.cold?.[l] || 0);
 // Units an item can be counted or bought in: [name, kitchen units in one]
 const unitsOf = (i) => { const u = [[i.unit, per(i)]]; if (per(i) > 1 && i.useUnit && i.useUnit !== i.unit) u.push([i.useUnit, 1]); return u; };
 // Take q kitchen-units out of an item, cold places first or from a named place. Returns the Firestore update and where it came from.
 function takeOut(i, q, from) {
-  const order = from ? [from] : ["fridge", "freezer", "store"], took = {}; let left = q;
+  const order = from ? [from] : COOK_ORDER, took = {}; let left = q;
   for (const l of order) { if (left <= 0) break; const t = Math.min(left, Math.max(0, locQ(i, l))); if (t > 0) { took[l] = r2(t); left = r2(left - t); } }
   if (left > 0) took[order[order.length - 1]] = r2((took[order[order.length - 1]] || 0) + left);
   const upd = { qty: increment(-r2(q)) };
-  ["fridge", "freezer"].forEach((l) => { if (took[l]) upd["cold." + l] = increment(-took[l]); });
+  OFFSTORE.forEach((l) => { if (took[l]) upd["cold." + l] = increment(-took[l]); });
   return { upd, took };
 }
 const activeMenu = () => S.menu.filter((m) => m.active !== false);
@@ -543,13 +552,13 @@ function showLow() {
     const low = S.inv.filter(isLow);
     return modal({ title: "Low or finished stock", submit: "", body: low.length ? tbl(["Item", "Left", "Alert at"], low.map((i) => [esc(i.name + brTag(i)), `<span class="b ${(+i.qty || 0) <= 0 ? "bad" : "warn"}">${esc((+i.qty || 0) <= 0 ? "Finished" : fq(i, i.qty))}</span>`, lowAt(i) ? esc(fq(i, lowAt(i))) : ""])) + '<p class="hint">Tell the manager or storekeeper so they can restock.</p>' : empty("Nothing is low right now.") });
   }
-  S.invFilter = "low";
+  S.invChip = "low"; S.invGo = true;
   if (location.hash !== "#inventory") location.hash = "#inventory"; else applyInvFilter();
 }
 function applyInvFilter() {
-  if (!S.invFilter || !$("#i-f")) return;
-  $("#i-f").value = S.invFilter; $("#i-q").value = ""; S.invFilter = ""; RENDER.inventory();
-  $("#i-l").closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); $("#i-f").focus({ preventScroll: true });
+  if (!S.invGo || !$("#i-f")) return; S.invGo = false;
+  $("#i-f").value = ""; $("#i-q").value = ""; RENDER.inventory();
+  $("#i-l").closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); $('#i-ch [data-c="low"]').focus({ preventScroll: true });
 }
 function voiceBtn() {
   const b = $("#voice"); if (!b) return;
@@ -921,7 +930,7 @@ function voidSale(o) {
         if (m.kind === "cooked") bt.update(doc(db, "menu", m.id), qUpd({ pos: i.qty }, o.branch || "main"));
         if (m.kind === "stock" && m.invId && inv(m.invId, o.branch || "main")) {
           const q = i.qty * (+m.usePer || 1), upd = { qty: increment(q) };
-          ["fridge", "freezer"].forEach((l) => { if (i.took?.[l]) upd["cold." + l] = increment(i.took[l]); });
+          OFFSTORE.forEach((l) => { if (i.took?.[l]) upd["cold." + l] = increment(i.took[l]); });
           bt.update(doc(db, "inventory", inv(m.invId, o.branch || "main").id), upd);
         }
       });
@@ -967,7 +976,7 @@ RENDER.kitchen = () => {
 };
 const ingOpts = (sel) => '<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false && i.cat !== "Drinks").map((i) => opt(i.id, i.name, i.id === sel)).join("");
 const locText = (i) => LOCS.map(([k, n]) => [n, locQ(i, k)]).filter((x, j) => j === 0 || x[1] > 0).map(([n, q]) => `${n}: ${fq(i, q)}`).join(" · ");
-const bestLoc = (i, q = 0) => (LOCS.find(([k]) => locQ(i, k) >= q && locQ(i, k) > 0) || LOCS.find(([k]) => locQ(i, k) > 0) || LOCS[0])[0];
+const bestLoc = (i, q = 0, ord = LOCS.map(([k]) => k)) => ord.find((k) => locQ(i, k) >= q && locQ(i, k) > 0) || ord.find((k) => locQ(i, k) > 0) || ord[0];
 const cookLine = (id = "", q = "") => `<div class="ln ln5"><label>Item<select name="ii">${ingOpts(id)}</select></label><label><span class="u">Amount</span><input name="iq" type="number" min="0" step="any" value="${q}"></label>
   <label>Taken from<select name="if">${LOCS.map(([k, n]) => opt(k, n)).join("")}</select></label><span class="hint av" style="align-self:center"></span><button type="button" class="rm" aria-label="Remove ingredient">✕</button></div>`;
 function cookRefresh(f, pick) {
@@ -975,7 +984,7 @@ function cookRefresh(f, pick) {
     const i = inv(l.querySelector("select").value), fr = l.querySelector("select[name=if]");
     l.querySelector(".u").textContent = i ? `Amount (${useUnit(i)})` : "Amount";
     l.querySelector(".av").textContent = i ? locText(i) : "";
-    if (i && (pick || l.dataset.item !== i.id)) fr.value = bestLoc(i, num(l.querySelector("input[name=iq]").value));
+    if (i && (pick || l.dataset.item !== i.id)) fr.value = bestLoc(i, num(l.querySelector("input[name=iq]").value), COOK_ORDER);
     l.dataset.item = i ? i.id : "";
   });
 }
@@ -995,7 +1004,7 @@ function cookDlg() {
     body: `<div class="grid2"><label>Food cooked<select name="m">${C.map((m) => opt(m.id, m.name)).join("")}</select></label>
       <label><span id="ck-c">How many containers?</span><input name="c" type="number" min="0.25" step="0.25" value="1"></label></div>
       <div class="note" id="ck-x" aria-live="polite"></div>
-      <div><h3>Ingredients used</h3><p class="hint">Filled from this food's recipe. Change any amount to what was really used, and say where it was taken from (store, fridge or freezer). It is deducted from Inventory.</p></div>
+      <div><h3>Ingredients used</h3><p class="hint">Filled from this food's recipe. Change any amount to what was really used, and say where it was taken from (store, kitchen, fridge or freezer). It is deducted from Inventory.</p></div>
       <div class="lines" id="ings"></div><div><button type="button" class="btn ghost sm" id="add-ing">+ Add ingredient</button></div>`,
     onOpen: (f) => {
       const fill = () => {
@@ -1111,34 +1120,39 @@ function countDlg() {
 SHELL.inventory = () => {
   const mv = can("inventory") || can("moves");
   $("#p-inventory").innerHTML = `<div class="ph"><input type="search" id="i-q" placeholder="Search items, e.g. rice, onions, Maggi, Heineken" style="max-width:380px" aria-label="Search inventory">
-    <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All items</option><option value="low">Low or finished</option><option value="cold">In fridge or freezer</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
+    <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All categories</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
     <span class="sp"></span>${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
     <div class="kpis" id="i-k"></div>
-    <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Anything moved to the fridge or freezer is taken off the store figure, so the total never changes when stock is moved.</p><div class="tw" id="i-l"></div></div>
+    <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Kitchen is stock brought in to be cooked soon. Moving stock between places never changes the total.</p>
+      <div class="chips" id="i-ch" role="group" aria-label="Show">${[["", "All"], ...LOCS, ["low", "Low"], ["out", "Finished"]].map(([k, n]) => `<button type="button" data-c="${k}">${n}</button>`).join("")}</div><div class="tw" id="i-l"></div></div>
     <div class="card"><h2>Stock movements</h2><p class="mute" id="i-mt" style="margin:-.5rem 0 1rem"></p><div class="tw" id="i-m"></div></div>`;
   $("#i-q").oninput = RENDER.inventory; $("#i-f").onchange = RENDER.inventory;
+  $("#i-ch").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; S.invChip = b.dataset.c; RENDER.inventory(); };
   $("#i-add") && ($("#i-add").onclick = () => invDlg()); $("#i-sg") && ($("#i-sg").onclick = suggestDlg);
   $("#i-mv") && ($("#i-mv").onclick = () => moveStockDlg());
   $("#i-l").onclick = (e) => { const t = e.target.closest("button"); if (!t) return; const i = inv(t.dataset.id); if (t.dataset.a === "e") invDlg(i); if (t.dataset.a === "c") adjDlg(i); if (t.dataset.a === "m") moveStockDlg(i); if (t.dataset.a === "h") stockCard(i); };
 };
 RENDER.inventory = () => {
-  const q = $("#i-q").value.trim().toLowerCase(), f = $("#i-f").value;
+  const q = $("#i-q").value.trim().toLowerCase(), f = $("#i-f").value, ch = S.invChip || "", place = LOCN[ch] ? ch : "";
+  $$("#i-ch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.c === ch));
   const L = S.inv.filter((i) => (f === "hidden" ? i.active === false : i.active !== false) && (!q || i.name.toLowerCase().includes(q))
-    && (!f || f === "hidden" || (f === "low" ? isLow(i) : f === "cold" ? locQ(i, "fridge") + locQ(i, "freezer") > 0 : i.cat === f)));
+    && (!f || f === "hidden" || i.cat === f)
+    && (!ch || (place ? locQ(i, place) > 0 : ch === "low" ? isLow(i) : (+i.qty || 0) <= 0)));
   const act = S.inv.filter((i) => i.active !== false), val = sum(act, (i) => (i.qty || 0) * costUse(i)), low = act.filter(isLow).length;
-  const cold = act.filter((i) => locQ(i, "fridge") + locQ(i, "freezer") > 0).length;
-  $("#i-k").innerHTML = kpi("Items tracked", act.length, "") + kpi("Value in stock", money(val), "At last purchase cost") + kpi("Low or finished", low, low ? "Restock soon" : "All fine") + kpi("Items in fridge or freezer", cold, "");
-  const ed = can("inventory"), mv = ed || can("moves"), cell = (i, l) => { const v = locQ(i, l); return v ? esc(fq(i, v)) : '<span class="mute">—</span>'; };
-  $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th><th>Store</th><th>Fridge</th><th>Freezer</th><th>Total</th><th>Alert at</th><th>Status</th><th></th></tr></thead><tbody>
+  const kit = act.filter((i) => locQ(i, "kitchen") > 0).length, cold = act.filter((i) => locQ(i, "fridge") + locQ(i, "freezer") > 0).length;
+  $("#i-k").innerHTML = kpi("Items tracked", act.length, "") + kpi("Value in stock", money(val), "At last purchase cost") + kpi("Low or finished", low, low ? "Restock soon" : "All fine") + kpi("In fridge or freezer", cold, kit ? `${kit} waiting in the kitchen` : "");
+  const ed = can("inventory"), mv = ed || can("moves"), cell = (i, l) => { const v = locQ(i, l), n = viaNote(i, l); return v ? esc(fq(i, v)) + (n ? `<br><small class="mute">${esc(n)}</small>` : "") : '<span class="mute">—</span>'; };
+  const cols = place ? [place] : LOCS.map(([k]) => k);
+  $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th>${cols.map((k) => `<th>${LOCN[k]}</th>`).join("")}<th>Total</th><th>Alert at</th><th>Status</th><th></th></tr></thead><tbody>
     ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${S.br === "all" && multiBr() ? `<span class="b info">${esc(brName(i.branch))}</span> ` : ""}${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
-      <td>${cell(i, "store")}</td><td>${cell(i, "fridge")}</td><td>${cell(i, "freezer")}</td><td><b>${esc(fq(i, i.qty || 0))}</b><br><small>${money((i.qty || 0) * costUse(i))}</small></td>
+      ${cols.map((k) => `<td>${cell(i, k)}</td>`).join("")}<td><b>${esc(fq(i, i.qty || 0))}</b><br><small>${money((i.qty || 0) * costUse(i))}</small></td>
       <td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">Not set</span>'}</td>
       <td>${(i.qty || 0) <= 0 ? '<span class="b bad">Finished</span>' : isLow(i) ? '<span class="b warn">Low</span>' : '<span class="b ok">OK</span>'}</td>
-      ${mv || true ? `<td><div class="row"><button class="btn ghost sm" data-a="h" data-id="${i.id}">History</button>${mv ? `<button class="btn ghost sm" data-a="m" data-id="${i.id}">Move</button>` : ""}${ed ? `<button class="btn ghost sm" data-a="c" data-id="${i.id}">Count</button><button class="btn ghost sm" data-a="e" data-id="${i.id}">Edit</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>` : empty("No items match.");
+      ${mv || true ? `<td><div class="row"><button class="btn ghost sm" data-a="h" data-id="${i.id}">History</button>${mv ? `<button class="btn ghost sm" data-a="m" data-id="${i.id}">Move</button>` : ""}${ed ? `<button class="btn ghost sm" data-a="c" data-id="${i.id}">Count</button><button class="btn ghost sm" data-a="e" data-id="${i.id}">Edit</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>` : empty(place ? `Nothing in the ${LOCN[place].toLowerCase()} right now.` : ch === "low" ? "Nothing is low right now." : ch === "out" ? "Nothing has finished." : "No items match.");
   $("#i-mt").textContent = range().txt;
   $("#i-m").innerHTML = S.mov.length ? `<table><thead><tr><th>Time</th><th>Item</th><th>Movement</th><th class="n">Quantity</th><th>Before → after</th><th>Note</th><th>By</th></tr></thead><tbody>
     ${S.mov.map((m) => `<tr><td>${fShort(m.at)}</td><td><b>${esc(m.name)}</b></td><td><span class="mv"><span class="b grey">${esc(LOCN[m.from] || m.from)}</span><span class="arrow" aria-label="to">→</span><span class="b info">${esc(LOCN[m.to] || m.to)}</span></span></td>
-    <td class="n"><b>${esc(m.text || r2(m.qty))}</b></td><td>${m.fromBefore ? `<small>${esc(LOCN[m.from])}: ${esc(m.fromBefore)} → <b>${esc(m.fromAfter)}</b><br>${esc(LOCN[m.to])}: ${esc(m.toBefore)} → <b>${esc(m.toAfter)}</b></small>` : ""}</td><td>${esc(m.note || "")}</td><td>${esc(m.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No stock moved between store, fridge and freezer in this period.");
+    <td class="n"><b>${esc(m.text || r2(m.qty))}</b></td><td>${m.fromBefore ? `<small>${esc(LOCN[m.from])}: ${esc(m.fromBefore)} → <b>${esc(m.fromAfter)}</b><br>${esc(LOCN[m.to])}: ${esc(m.toBefore)} → <b>${esc(m.toAfter)}</b></small>` : ""}</td><td>${esc(m.note || "")}</td><td>${esc(m.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No stock moved between places in this period.");
 };
 // Unit picker: a dropdown of common kitchen measures, with "Other" for anything else
 const unitSel = (name, val, none) => { const known = UNITS.includes(val) || !val;
@@ -1159,7 +1173,9 @@ function invDlg(i) {
       <div class="grid2"><label>Alert me when stock falls to<input name="r" type="number" min="0" step="any" value="${lowAt(i) ? r2(lowSmall ? lowAt(i) : lowAt(i) / per(i)) : ""}" placeholder="e.g. 4"></label>
         <label>Alert unit<select name="ru"></select></label></div>
       <label>Cost per <span class="ub"></span> (₦)<input name="k" type="number" min="0" step="1" value="${Math.round(i.cost || 0) || ""}"></label>
-      ${n ? `<div class="grid2"><label>Quantity you have now<input name="q" type="number" min="0" step="any" value="0"></label><label>Kept in<select name="ql">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label></div>`
+      <label>Usual place when bought<select name="hm">${LOCS.map(([k, v]) => opt(k, v, k === homeOf(i))).join("")}</select></label>
+      <p class="hint">Purchases pick this place for you, and you can still change it on any purchase (e.g. fresh chicken going straight to the kitchen to be cooked).</p>
+      ${n ? `<div class="grid2"><label>Quantity you have now<input name="q" type="number" min="0" step="any" value="0"></label><label>Kept in<select name="ql">${LOCS.map(([k, v]) => opt(k, v, k === homeOf(i))).join("")}</select></label></div>`
         : `<p class="hint">To change the quantity, use <b>Count</b> so the change is recorded.</p><label style="display:flex;gap:.6rem;font-weight:400"><input type="checkbox" name="h"${i.active === false ? " checked" : ""}> Hide this item (no longer used)</label>`}`,
     onOpen: (f) => {
       const up = (e) => {
@@ -1177,10 +1193,10 @@ function invDlg(i) {
       if (!name || !u) fail("Enter the item name and the unit it is bought in.");
       if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) fail("Enter how many " + pl(uu, 2) + " are in one " + u + ".");
       const low = r2(num(f.r.value) * (f.ru.value === "small" ? 1 : p));
-      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)) };
+      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)), home: f.hm.value };
       if (n && S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) fail("An item with this name already exists.");
       const bt = writeBatch(db);
-      if (n) { const q = r2(num(f.q.value) * p), cold = { fridge: f.ql.value === "fridge" ? q : 0, freezer: f.ql.value === "freezer" ? q : 0 };
+      if (n) { const q = r2(num(f.q.value) * p), cold = Object.fromEntries(OFFSTORE.map((k) => [k, f.ql.value === k ? q : 0]));
         bt.set(doc(col("inventory")), { ...d, qty: q, cold, active: true, branch: curB() || "main" }); lg(bt, "Added inventory item", `${name} · opening ${num(f.q.value)} ${u} in ${LOCN[f.ql.value]}`); }
       else { bt.update(doc(db, "inventory", i.id), { ...d, active: !f.h.checked }); lg(bt, "Edited inventory item", name); }
       await commit(bt); toast("Saved");
@@ -1283,6 +1299,7 @@ function moveStockDlg(i0) {
       P.forEach((x) => { if (x.fr === x.to) fail(`${x.i.name}: choose two different places.`); if (x.a[x.fr] < -1e-9) fail(`${x.i.name}: only ${fq(x.i, Math.max(0, x.b[x.fr]))} in the ${LOCN[x.fr].toLowerCase()}.`); });
       const bt = writeBatch(db), note = f.n.value.trim();
       P.forEach((x) => { const upd = {}; if (x.fr !== "store") upd["cold." + x.fr] = increment(-x.q); if (x.to !== "store") upd["cold." + x.to] = increment(x.q);
+        upd["cold.via." + x.to] = { f: x.fr, t: Date.now() };
         if (Object.keys(upd).length) bt.update(doc(db, "inventory", x.i.id), upd);
         bt.set(doc(col("moves")), { invId: x.i.id, name: x.i.name, from: x.fr, to: x.to, qty: x.q, useUnit: useUnit(x.i), text: fq(x.i, x.q), note,
           fromBefore: fq(x.i, x.b[x.fr]), fromAfter: fq(x.i, x.a[x.fr]), toBefore: fq(x.i, x.b[x.to]), toAfter: fq(x.i, x.a[x.to]), ...stamp0() }); });
@@ -1374,6 +1391,7 @@ function stockIn(bt, items, qtys) {
   items.forEach((x, k) => {
     const i = invExact(x.id), q = r2((qtys ? qtys[k] : x.qty) * x.mult); if (!i || !(q > 0)) return;
     const upd = { qty: increment(q) }; if (x.to && x.to !== "store") upd["cold." + x.to] = increment(q);
+    upd["cold.via." + (LOCN[x.to] ? x.to : "store")] = { f: "bought", t: Date.now() };
     if (x.cost) upd.cost = Math.round(x.cost * per(i) / x.mult);
     bt.update(doc(db, "inventory", i.id), upd);
   });
@@ -1394,7 +1412,7 @@ function purDlg() {
   modal({
     title: "New purchase", submit: "Save purchase", wide: true,
     body: `<datalist id="supl">${Object.keys(SUP).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
-      <p class="hint">Add one section per supplier. Put everything bought from the same place in the same section. Buy in any unit an item has (bags or paints, crates or bottles); the system converts. Missing item? Choose “+ Add a new item…” in the list.</p>
+      <p class="hint">Add one section per supplier. Put everything bought from the same place in the same section. Buy in any unit an item has (bags or paints, crates or bottles); the system converts. Missing item? Choose “+ Add a new item…” in the list. <b>Put in</b> starts at each item's usual place (fresh meat and fish: Freezer); choose <b>Kitchen</b> for anything going straight to the pot.</p>
       <div id="sups">${supBlock(0)}</div><div><button type="button" class="btn ghost" id="sup-a">+ Add another supplier</button></div>
       <div class="sum"><div class="big"><span>Total for this trip</span><span id="pl-t">₦0</span></div><div class="mute" id="pl-n"></div></div>
       <label>Note <span class="hint">(optional)</span><input name="n" maxlength="120"></label>`,
@@ -1406,7 +1424,7 @@ function purDlg() {
         if (t?.name === "pi" && t.value === "__new") { t.value = ""; quickItem((id) => { $$("select[name=pi]", f).forEach((x) => { const v = x === t ? id : x.value; x.innerHTML = itemOpts(v); }); up({ target: t }); }); return; }
         if (t?.name === "s") { const ph = t.closest(".sup").querySelector("[name=ph]"); if (!ph.value && SUP[t.value.trim()]) ph.value = SUP[t.value.trim()]; }
         $$(".sup .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value), us = l.querySelector("[name=pu]"), c = l.querySelector("[name=pc]");
-          if (i && l.dataset.item !== i.id) { us.innerHTML = unitsOf(i).map(([u], j) => opt(j, pl(u, 2))).join(""); l.dataset.item = i.id; c.value = i.cost || ""; l.querySelector("[name=pt]").value = "store"; l.dataset.u = "0"; }
+          if (i && l.dataset.item !== i.id) { us.innerHTML = unitsOf(i).map(([u], j) => opt(j, pl(u, 2))).join(""); l.dataset.item = i.id; c.value = i.cost || ""; l.querySelector("[name=pt]").value = homeOf(i); l.dataset.u = "0"; }
           if (i && t === us) { const [, m0] = unitsOf(i)[+l.dataset.u || 0], [, m1] = unitsOf(i)[+us.value]; if (num(c.value)) c.value = Math.round(num(c.value) * m1 / m0); l.dataset.u = us.value; }
           if (!i) { us.innerHTML = ""; l.dataset.item = ""; } });
         const secs = $$(".sup", f); secs.forEach((sec) => { sec.querySelector("[data-sub]").textContent = money(sum(lineItems(sec), (x) => x.total)); sec._payUp?.(); });
@@ -1467,7 +1485,7 @@ function quickItem(done) {
     if (!name || !u) return (er.textContent = "Enter the item name and the unit it is bought in.");
     if (S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) return (er.textContent = "This item already exists. Choose it from the list.");
     if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) return (er.textContent = `Enter how many ${pl(uu, 2)} are in one ${u}.`);
-    const ref = doc(col("inventory")), data = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" };
+    const ref = doc(col("inventory")), data = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" };
     const bt = writeBatch(db); bt.set(ref, data); lg(bt, "Added inventory item", name);
     try { await commit(bt); } catch (x) { return (er.textContent = x.message); }
     const row = { id: ref.id, ...data, at: new Date() };
@@ -1499,7 +1517,7 @@ function suggestDlg() {
     onSubmit: async (f) => {
       const pick = $$("input[name=g]:checked", f).map((c) => L[+c.value]); if (!pick.length) fail("Tick at least one item.");
       const bt = writeBatch(db);
-      pick.forEach(([name, cat, unit, useUnit, p]) => bt.set(doc(col("inventory")), { name, cat, unit, useUnit, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" }));
+      pick.forEach(([name, cat, unit, useUnit, p]) => bt.set(doc(col("inventory")), { name, cat, unit, useUnit, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" }));
       lg(bt, "Added inventory items", pick.map((x) => x[0]).join(", ")); await commit(bt); toast(`${pick.length} item${pick.length > 1 ? "s" : ""} added.`);
     }
   });
@@ -1929,7 +1947,7 @@ function brDlg(b) {
         const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 16) + "-" + Math.random().toString(36).slice(2, 5);
         L = [...brList(), { id, name, location: f.l.value.trim() }];
         if (f.c.value) S.invAll.filter((i) => (i.branch || "main") === f.c.value && i.active !== false).forEach((i) => bt.set(doc(col("inventory")),
-          { name: i.name, cat: i.cat || "", unit: i.unit, useUnit: i.useUnit || i.unit, per: per(i), low: lowAt(i), reorder: i.reorder || 0, cost: i.cost || 0, qty: 0, cold: { fridge: 0, freezer: 0 }, active: true, branch: id }));
+          { name: i.name, cat: i.cat || "", unit: i.unit, useUnit: i.useUnit || i.unit, per: per(i), low: lowAt(i), reorder: i.reorder || 0, cost: i.cost || 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: id }));
         lg(bt, "Added branch", name);
       } else { L = brList().map((x) => (x.id === b.id ? { ...x, name, location: f.l.value.trim() } : x)); lg(bt, "Edited branch", name); }
       bt.update(doc(db, "settings", "main"), { branches: L });
