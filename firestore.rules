@@ -13,7 +13,9 @@ service cloud.firestore {
     function can(p) { return isOwner() || (active() && me().get('perms', {}).get(p, false) == true); }
     function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
     // New records must carry the real server time and the real person, so nobody can backdate or sign as someone else.
-    function stamped() { return request.resource.data.at == request.time && request.resource.data.by == request.auth.uid; }
+    // Staff tied to one branch can only record things in that branch.
+    function brOK() { return isOwner() || me().get('branch', 'all') == 'all' || request.resource.data.get('branch', 'main') == me().get('branch', 'all'); }
+    function stamped() { return request.resource.data.at == request.time && request.resource.data.by == request.auth.uid && brOK(); }
 
     match /settings/main {
       allow get: if true;                       // name and owner id only; needed on the sign-in screen
@@ -32,7 +34,9 @@ service cloud.firestore {
                         && request.resource.data.email == request.auth.token.email)
                     || ownerAfter();
       // Only the owner approves, changes permissions, suspends or removes. Nobody can edit the owner's own record but the owner.
-      allow update: if ownerAfter() && (uid != getAfter(/databases/$(database)/documents/settings/main).data.ownerUid || request.auth.uid == uid);
+      allow update: if (ownerAfter() && (uid != getAfter(/databases/$(database)/documents/settings/main).data.ownerUid || request.auth.uid == uid))
+        // Staff may only record that they confirmed their own email, and only if Firebase says so.
+        || (signedIn() && request.auth.uid == uid && only(['emailVerified']) && request.resource.data.emailVerified == true && request.auth.token.email_verified == true);
       allow delete: if false;
     }
 
@@ -40,12 +44,12 @@ service cloud.firestore {
       allow read: if active();
       allow create, delete: if can('prices');
       allow update: if can('prices')
-        || (only(['posQty', 'kitchenQty']) && (can('sales') || can('kitchen') || can('counter') || can('writeoff') || can('void') || can('inventory')));
+        || (only(['posQty', 'kitchenQty', 'posQ', 'kitQ']) && (can('sales') || can('kitchen') || can('counter') || can('writeoff') || can('void') || can('inventory')));
     }
 
     match /inventory/{id} {
       allow read: if active();
-      allow create: if can('inventory') || can('purchases');
+      allow create: if (can('inventory') || can('purchases')) && brOK();
       allow update: if can('inventory')
         || (only(['qty', 'cost', 'cold']) && (can('purchases') || can('kitchen') || can('sales') || can('void') || can('moves')));
       allow delete: if false;

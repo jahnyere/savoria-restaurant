@@ -265,6 +265,8 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
 .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.8rem}
 .ph-i{display:grid;gap:.3rem;text-decoration:none;color:var(--ink)}.ph-i img{width:100%;border-radius:10px;border:1px solid var(--line)}.ph-i small{color:var(--mute)}
 
+#b-sel{width:auto;min-width:170px;font-weight:600;border-color:var(--pri);color:var(--prid)}
+.steps{display:grid;gap:.5rem;padding-left:1.2rem}.steps li.done{color:var(--ok)}.steps li.done b::after{content:" ✓"}
 /* Staff boxes */
 .staff{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 .sbox{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem;display:grid;gap:.8rem;background:#fff}
@@ -365,7 +367,7 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
       <p class="mute" id="j-s">Create your login. The owner must approve you before you can use the system.</p>
       <label>Full name<input id="j-nm" autocomplete="name" maxlength="60" required></label>
       <label>Email<input id="j-em" type="email" autocomplete="username" required></label>
-      <label for="j-pw">Password (at least 8 characters)</label><span class="pw"><input id="j-pw" type="password" autocomplete="new-password" minlength="8" required><button type="button" class="eye" data-eye="j-pw" aria-label="Show password" aria-pressed="false"></button></span>
+      <label for="j-pw">Password (at least 8 characters, with letters and numbers)</label><span class="pw"><input id="j-pw" type="password" autocomplete="new-password" minlength="8" required><button type="button" class="eye" data-eye="j-pw" aria-label="Show password" aria-pressed="false"></button></span>
       <p class="err" id="j-m" role="alert"></p>
       <button class="btn block" id="j-go">Create login</button>
       <button type="button" class="lnk" id="go-login">Back to sign in</button>
@@ -384,7 +386,10 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
 
     <div class="box" id="v-wait" hidden>
       <h2>Waiting for approval</h2>
-      <p>Your login has been created. The owner must approve it and choose what you can do.</p>
+      <p>Your login has been created. Two things must happen before you can use the system:</p>
+      <ol class="steps"><li id="w-em"><b>Confirm your email.</b> We sent you a link. Open it, then press the button below. Check spam too.</li><li><b>The owner approves you</b> and chooses your job and branch.</li></ol>
+      <p class="okmsg" id="w-m" role="status"></p>
+      <div class="row"><button class="btn" id="w-chk" type="button">I have confirmed my email</button><button class="btn ghost" id="w-re" type="button">Send the link again</button></div>
       <p class="mute">This page opens the system by itself once you are approved.</p>
       <button class="btn ghost" data-signout>Sign out</button>
     </div>
@@ -418,6 +423,7 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
       <button class="burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="side">☰</button>
       <div class="ttl"><h1 id="ttl">Dashboard</h1></div>
       <span class="clock" id="clock"></span>
+      <select id="b-sel" aria-label="Branch" hidden></select><span class="b info" id="b-fixed" hidden></span>
       <div class="range" id="range">
         <select id="r-sel" aria-label="Date range">
           <option value="today">Today</option><option value="yday">Yesterday</option><option value="7">Last 7 days</option>

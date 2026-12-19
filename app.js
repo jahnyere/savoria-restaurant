@@ -3,7 +3,7 @@
 // Security is enforced by Firebase Authentication plus the Firestore rules in firestore.rules.
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, updateProfile }
+import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, updateProfile, sendEmailVerification, reload }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, getDocs, setDoc, updateDoc,
   onSnapshot, query, where, orderBy, limit, Timestamp, serverTimestamp, increment, writeBatch }
@@ -107,7 +107,7 @@ const WO_REASONS = ["Spoilt / leftover thrown away", "Burnt or badly cooked", "S
 
 /* ---------- State ---------- */
 const S = {
-  u: null, me: null, set: undefined, menu: [], inv: [], staff: [], logs: [], debts: [], till: null,
+  u: null, me: null, set: undefined, menu: [], menuRaw: [], inv: [], invAll: [], staff: [], logs: [], debts: [], till: null, myTills: [], raw: {}, br: "",
   orders: [], prod: [], trf: [], wo: [], pur: [], exp: [], adj: [], mov: [], dp: [], tills: [], permKey: "",
   cart: new Map(), cat: "All", q: "", page: "", rkey: "today", rfrom: "", rto: "",
   subs: [], rsubs: [], gsubs: false, started: false, built: new Set(), adminTab: "", staffDirty: false
@@ -131,7 +131,7 @@ function commit(bt) {
   });
 }
 const lg = (bt, action, details) => bt.set(doc(col("logs")), { action, details, by: S.u.uid, byName: byName(), at: serverTimestamp() });
-const stamp0 = () => ({ by: S.u.uid, byName: byName(), at: serverTimestamp() });
+const stamp0 = () => ({ by: S.u.uid, byName: byName(), branch: curB() || "main", at: serverTimestamp() });
 
 /* ---------- Generic dialog ---------- */
 function modal({ title, body, submit = "Save", wide = false, onSubmit, onOpen, danger = false }) {
@@ -156,7 +156,31 @@ function modal({ title, body, submit = "Save", wide = false, onSubmit, onOpen, d
 const fail = (msg) => { throw new Error(msg); };
 
 /* ---------- Inventory and menu helpers ---------- */
-const inv = (id) => S.inv.find((i) => i.id === id);
+/* ---------- Branches ---------- */
+const brList = () => (S.set?.branches?.length ? S.set.branches : [{ id: "main", name: "Main branch", location: "" }]);
+const brName = (id) => brList().find((b) => b.id === (id || "main"))?.name || "Main branch";
+const multiBr = () => brList().length > 1;
+const curB = () => (S.br && S.br !== "all" ? S.br : multiBr() ? null : brList()[0].id);   // the branch actions are recorded in
+const inBr = (x) => S.br === "all" || !S.br || (x.branch || "main") === S.br;
+function needBr() { if (curB()) return true; toast("Choose a branch at the top of the page first. Everything is recorded per branch.", true); $("#b-sel")?.focus(); return false; }
+// Stock items belong to a branch. A recipe or drink linked to an item in one branch uses the item with the same name in the branch being worked in.
+const invExact = (id) => S.invAll.find((i) => i.id === id);
+const inv = (id, b = curB()) => { const i = invExact(id); if (!i || !b || (i.branch || "main") === b) return i;
+  return S.invAll.find((x) => (x.branch || "main") === b && x.name.toLowerCase() === i.name.toLowerCase()) || null; };
+// Cooked food in the kitchen and at the counter is counted per branch. Main branch keeps the original fields.
+const qPath = (t, b) => (b === "main" ? (t === "pos" ? "posQty" : "kitchenQty") : `${t === "pos" ? "posQ" : "kitQ"}.${b}`);
+const qRaw = (m, t, b) => (b === "main" ? +(t === "pos" ? m.posQty : m.kitchenQty) || 0 : +(m[t === "pos" ? "posQ" : "kitQ"]?.[b]) || 0);
+const qUpd = (o, b = curB() || "main") => Object.fromEntries(Object.entries(o).map(([t, v]) => [qPath(t, b), increment(v)]));
+const menuView = (m) => { const b = S.br === "all" && multiBr() ? null : curB() || "main";
+  return { ...m, _raw: m, posQty: b ? qRaw(m, "pos", b) : sum(brList(), (x) => qRaw(m, "pos", x.id)), kitchenQty: b ? qRaw(m, "kit", b) : sum(brList(), (x) => qRaw(m, "kit", x.id)) }; };
+const RANGE = ["orders", "prod", "trf", "wo", "pur", "exp", "adj", "mov", "dp", "tills"];
+function refilter() {
+  RANGE.forEach((k) => (S[k] = (S.raw[k] || []).filter(inBr)));
+  S.debts = (S.raw.debts || []).filter(inBr);
+  S.inv = S.invAll.filter(inBr);
+  S.menu = S.menuRaw.map(menuView);
+  S.till = (S.myTills || []).find((t) => (t.branch || "main") === curB()) || null;
+}
 const menuItem = (id) => S.menu.find((m) => m.id === id);
 const per = (i) => (+i?.per > 0 ? +i.per : 1);
 const costUse = (i) => (i ? (+i.cost || 0) / per(i) : 0);
@@ -217,7 +241,7 @@ function subRange() {
   const R = range();
   const q = (c) => query(col(c), where("at", ">=", Timestamp.fromDate(R.from)), where("at", "<", Timestamp.fromDate(R.end)), orderBy("at", "desc"), limit(3000));
   [["orders", "orders"], ["production", "prod"], ["transfers", "trf"], ["writeoffs", "wo"], ["purchases", "pur"], ["expenses", "exp"], ["adjustments", "adj"], ["moves", "mov"], ["debtpays", "dp"], ["tills", "tills"]]
-    .forEach(([c, k]) => { S[k] = []; S.rsubs.push(onSnapshot(q(c), (s) => { S[k] = rows(s); paint(); }, (e) => { console.error(c, e); })); });
+    .forEach(([c, k]) => { S[k] = []; S.raw[k] = []; S.rsubs.push(onSnapshot(q(c), (s) => { S.raw[k] = rows(s); S[k] = S.raw[k].filter(inBr); paint(); }, (e) => { console.error(c, e); })); });
   paint();
 }
 
@@ -267,9 +291,9 @@ $("#v-join").onsubmit = async (e) => {
   e.preventDefault(); hidePw(); const m = $("#j-m"); m.textContent = "";
   const nm = $("#j-nm").value.trim(), em = $("#j-em").value.trim(), pw = $("#j-pw").value;
   if (!nm || !em) return (m.textContent = "Enter your full name and email.");
-  if (pw.length < 8) return (m.textContent = "Use a password of at least 8 characters.");
+  if (pw.length < 8 || !/[a-z]/i.test(pw) || !/\d/.test(pw)) return (m.textContent = "Use a password of at least 8 characters with both letters and numbers.");
   const b = $("#j-go"); b.disabled = true; joining = nm;
-  try { const c = await createUserWithEmailAndPassword(auth, em, pw); await updateProfile(c.user, { displayName: nm }).catch(() => { }); }
+  try { const c = await createUserWithEmailAndPassword(auth, em, pw); await updateProfile(c.user, { displayName: nm }).catch(() => { }); await sendEmailVerification(c.user).catch(() => { }); }
   catch (x) {
     joining = null;
     m.textContent = x.code === "auth/email-already-in-use" ? "That email already has a login. Sign in instead." :
@@ -279,6 +303,15 @@ $("#v-join").onsubmit = async (e) => {
   b.disabled = false;
 };
 $$("[data-signout]").forEach((b) => (b.onclick = () => signOut(auth)));
+$("#w-chk").onclick = async () => { try { await reload(auth.currentUser); } catch (e) { }
+  if (auth.currentUser?.emailVerified) { $("#w-em").classList.add("done"); $("#w-m").textContent = "Email confirmed. Now wait for the owner to approve you."; updateDoc(doc(db, "users", auth.currentUser.uid), { emailVerified: true }).catch(() => { }); }
+  else $("#w-m").textContent = "Not confirmed yet. Open the link in the email first (check spam).";
+};
+$("#w-re").onclick = async () => { try { await sendEmailVerification(auth.currentUser); $("#w-m").textContent = "Link sent again. Check your email and spam folder."; } catch (e) { $("#w-m").textContent = "Please wait a minute before asking again."; } };
+// Sign out automatically after a period with no activity (set by the owner)
+let lastAct = Date.now();
+["pointerdown", "keydown", "touchstart"].forEach((t) => addEventListener(t, () => (lastAct = Date.now()), { passive: true, capture: true }));
+setInterval(() => { const m = +(S.set?.idleMins ?? 30); if (S.u && m > 0 && Date.now() - lastAct > m * 60000) { signOut(auth).then(() => { $("#li-m").textContent = `Signed out after ${m} minutes with no activity. Sign in again.`; }); lastAct = Date.now(); } }, 30000);
 const EYE_OPEN = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
 const EYE_SHUT = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.9 10.9 0 0 1 12 20C5 20 1 12 1 12a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
 $$("[data-eye]").forEach((b) => {
@@ -333,6 +366,8 @@ onAuthStateChanged(auth, async (u) => {
       return view("v-wait");
     }
     S.me = me;
+    if (S.u.emailVerified && !me.emailVerified) updateDoc(doc(db, "users", S.u.uid), { emailVerified: true }).catch(() => { });
+    $("#w-em")?.classList.toggle("done", !!S.u.emailVerified);
     if (!OWNER && me.status !== "active") {
       if (me.status === "suspended") return view("v-block", "Your access has been suspended by the owner.");
       if (me.status === "removed") return view("v-block", "You no longer have access to this system.");
@@ -380,20 +415,33 @@ function startApp() {
   const pk = OWNER ? "owner" : JSON.stringify(CAN); if (pk !== S.permKey) { S.permKey = pk; S.built.clear(); }
   if (!S.gsubs) {
     S.gsubs = true;
-    S.subs.push(onSnapshot(col("menu"), (s) => { S.menu = rows(s).sort((a, b) => catSort(a.cat || "", b.cat || "") || a.name.localeCompare(b.name)); paint(); }, console.error));
-    S.subs.push(onSnapshot(col("inventory"), (s) => { S.inv = rows(s).sort((a, b) => a.name.localeCompare(b.name)); lowCheck(); paint(); }, console.error));
-    if (can("debts") || can("purchases") || can("dashboard") || can("reports")) S.subs.push(onSnapshot(query(col("debts"), orderBy("at", "desc"), limit(800)), (s) => { S.debts = rows(s).sort((a, b) => a.at - b.at); paint(); }, console.error));
-    if (can("sales")) S.subs.push(onSnapshot(query(col("tills"), where("by", "==", S.u.uid), where("status", "==", "open")), (s) => { S.till = rows(s)[0] || null; paint(); }, console.error));
+    S.subs.push(onSnapshot(col("menu"), (s) => { S.menuRaw = rows(s).sort((a, b) => catSort(a.cat || "", b.cat || "") || a.name.localeCompare(b.name)); S.menu = S.menuRaw.map(menuView); paint(); }, console.error));
+    S.subs.push(onSnapshot(col("inventory"), (s) => { S.invAll = rows(s).sort((a, b) => a.name.localeCompare(b.name)); S.inv = S.invAll.filter(inBr); lowCheck(); paint(); }, console.error));
+    if (can("debts") || can("purchases") || can("dashboard") || can("reports")) S.subs.push(onSnapshot(query(col("debts"), orderBy("at", "desc"), limit(800)), (s) => { S.raw.debts = rows(s).sort((a, b) => a.at - b.at); S.debts = S.raw.debts.filter(inBr); paint(); }, console.error));
+    if (can("sales")) S.subs.push(onSnapshot(query(col("tills"), where("by", "==", S.u.uid), where("status", "==", "open")), (s) => { S.myTills = rows(s); S.till = S.myTills.find((t) => (t.branch || "main") === curB()) || null; paint(); }, console.error));
     if (OWNER) {
       S.subs.push(onSnapshot(col("users"), (s) => { S.staff = s.docs.map((d) => ({ id: d.id, ...d.data() })); if (!S.staffDirty) paint(); }, console.error));
       S.subs.push(onSnapshot(query(col("logs"), orderBy("at", "desc"), limit(300)), (s) => { S.logs = rows(s); paint(); }, console.error));
     }
     subRange();
   }
+  S.myBr = OWNER ? "all" : (S.me.branch || "all");
+  if (S.myBr !== "all") S.br = S.myBr;
+  else if (!S.br) { let saved = ""; try { saved = localStorage.getItem("sv-br") || ""; } catch (e) { } S.br = saved && (saved === "all" || brList().some((b) => b.id === saved)) ? saved : (multiBr() ? "all" : brList()[0].id); }
   S.started = true;
-  applySettings(); voiceBtn(); route(); lowCheck();
+  applySettings(); refilter(); voiceBtn(); route(); lowCheck();
+  if (!S.signLogged) { S.signLogged = true; const bt = writeBatch(db); lg(bt, "Signed in", `${byName()} · ${/Android|iPhone|iPad/i.test(navigator.userAgent) ? "phone/tablet" : "computer"} · ${navigator.userAgent.match(/(Chrome|Firefox|Safari|Edg)\/[\d.]+/)?.[0] || "browser"}`); commit(bt).catch(() => { }); }
 }
+function brSel() {
+  const sel = $("#b-sel"); if (!sel) return;
+  if (S.br && S.br !== "all" && !brList().some((b) => b.id === S.br)) S.br = multiBr() ? "all" : brList()[0].id;
+  sel.hidden = !multiBr() || (S.myBr && S.myBr !== "all");
+  sel.innerHTML = opt("all", "All branches", S.br === "all") + brList().map((b) => opt(b.id, b.name, b.id === S.br)).join("");
+  $("#b-fixed").hidden = !(multiBr() && S.myBr && S.myBr !== "all"); $("#b-fixed").textContent = brName(S.myBr);
+}
+function setBr(v) { S.br = v; try { localStorage.setItem("sv-br", v); } catch (e) { } refilter(); lowSeen = null; S.lowHide = false; lowCheck(); paint(true); brSel(); }
 function applySettings() {
+  brSel(); if (S.started) refilter();
   const n = S.set?.name || "Savoria";
   $("#brand").innerHTML = esc(n) + "<i></i>"; document.title = n + " | Restaurant Management";
 }
@@ -431,6 +479,7 @@ burger.onclick = () => { const o = side.classList.toggle("open"); scrim.hidden =
 scrim.onclick = closeSide;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeSide(); $("#cart").classList.remove("open"); } });
 
+$("#b-sel").onchange = (e) => setBr(e.target.value);
 /* Range picker */
 $("#r-sel").onchange = (e) => {
   S.rkey = e.target.value; const c = S.rkey === "custom"; $("#r-cus").hidden = !c;
@@ -458,7 +507,8 @@ function popup(title, body) {
       .catch(() => new Notification(title, { body, icon: "icons/icon-192.png" }));
   } catch (e) { }
 }
-function lowText(i) { return (+i.qty || 0) <= 0 ? `${i.name} has finished` : `${i.name} is low: only ${fq(i, i.qty)} left`; }
+const brTag = (x) => (S.br === "all" && multiBr() ? ` (${brName(x.branch)})` : "");
+function lowText(i) { return (+i.qty || 0) <= 0 ? `${i.name}${brTag(i)} has finished` : `${i.name}${brTag(i)} is low: only ${fq(i, i.qty)} left`; }
 function lowCheck() {
   if (!S.started || !seesStock() || !S.inv.length) return;
   const low = S.inv.filter(isLow), ids = new Set(low.map((i) => i.id));
@@ -562,6 +612,19 @@ addEventListener("afterprint", () => document.body.classList.remove("p-rc", "p-r
    ===================================================================== */
 const SHELL = {}, RENDER = {};
 SHELL.dashboard = () => { $("#p-dashboard").innerHTML = '<div id="dash" style="display:grid;gap:1.5rem"></div>'; };
+// Side-by-side figures for every branch (shown when "All branches" is selected)
+function brCompare() {
+  if (!(S.br === "all" && multiBr())) return "";
+  const B = (x, b) => (x.branch || "main") === b, raw = (k) => S.raw[k] || [];
+  const R = brList().map((b) => { const O = raw("orders").filter((o) => B(o, b.id) && o.status !== "void"), sl = sum(O, (o) => o.total);
+    const ex = sum(raw("exp").filter((x) => B(x, b.id)), (x) => x.amount), pu = sum(raw("pur").filter((x) => B(x, b.id)), (x) => x.total);
+    const miss = sum(raw("wo").filter((w) => B(w, b.id) && w.units > 0), (w) => w.value), till = sum(raw("tills").filter((t) => B(t, b.id) && t.status === "closed"), (t) => t.variance || 0);
+    return { b, n: O.length, sl, ex, pu, miss, till, v: raw("orders").filter((o) => B(o, b.id) && o.status === "void").length }; });
+  const top = Math.max(...R.map((r) => r.sl));
+  return `<div class="card"><h2>Branches compared</h2><p class="mute" style="margin:-.5rem 0 1rem">${esc(range().txt)}. Pick one branch at the top to see its full detail.</p>
+    ${tbl(["Branch", "#Sales", "#Orders", "#Expenses", "#Purchases", "#Food lost or missing", "#Till differences", "#Cancelled", ""], R.map((r) => [`<b>${esc(r.b.name)}</b>${r.b.location ? `<br><small>${esc(r.b.location)}</small>` : ""}`, money(r.sl), r.n, money(r.ex), money(r.pu),
+      r.miss ? `<span class="b warn">${money(r.miss)}</span>` : money(0), r.till ? `<span class="b ${r.till < 0 ? "bad" : "info"}">${money(r.till)}</span>` : "Balanced", r.v, r.sl === top && r.sl > 0 ? '<span class="b ok">Top sales</span>' : ""]).concat([["<b>All branches</b>", `<b>${money(sum(R, (r) => r.sl))}</b>`, sum(R, (r) => r.n), money(sum(R, (r) => r.ex)), money(sum(R, (r) => r.pu)), money(sum(R, (r) => r.miss)), money(sum(R, (r) => r.till)), sum(R, (r) => r.v), ""]]))}</div>`;
+}
 RENDER.dashboard = () => {
   const O = sales(), s = sum(O, (o) => o.total), n = O.length, M = moneyIn(), got = M.cash + M.pos + M.transfer;
   const ex = sum(S.exp, (x) => x.amount), pu = sum(S.pur, (x) => x.total);
@@ -575,7 +638,7 @@ RENDER.dashboard = () => {
     voids.length && `<a class="alert" href="#orders">${voids.length} cancelled sale${voids.length > 1 ? "s" : ""} in this period</a>`
   ].filter(Boolean);
   const best = grp(O.flatMap((o) => o.items || []), (i) => i.name, (i) => i.qty);
-  $("#dash").innerHTML = `<p class="mute">${esc(range().txt)}</p>
+  $("#dash").innerHTML = `<p class="mute">${esc(range().txt)} · ${esc(S.br === "all" ? "All branches" : brName(curB()))}</p>${brCompare()}
   <div class="alerts">${al.length ? al.join("") : '<span class="alert good">Nothing needs attention right now</span>'}</div>
   <div class="kpis">
     ${kpi("Sales", money(s), n ? `${n} sale${n > 1 ? "s" : ""} · average ${money(s / n)}` : "No sales yet")}
@@ -587,10 +650,10 @@ RENDER.dashboard = () => {
   </div>
   <div class="cols">
     <div class="card"><h2>Latest sales</h2><div class="tw">${S.orders.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th></tr></thead><tbody>
-      ${S.orders.slice(0, 10).map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fTime(o.at)} · ${esc(o.byName || "")}</small></td><td>${esc(itemsText(o))}</td><td class="n">${money(o.total)}</td><td>${payBadge(o)}</td></tr>`).join("")}
+      ${S.orders.slice(0, 10).map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fTime(o.at)} · ${esc(o.byName || "")}${esc(brTag(o))}</small></td><td>${esc(itemsText(o))}</td><td class="n">${money(o.total)}</td><td>${payBadge(o)}</td></tr>`).join("")}
       </tbody></table>` : empty("No sales in this period.")}</div></div>
     <div style="display:grid;gap:1.5rem;align-content:start">
-      <div class="card"><h2>Low or finished stock</h2>${low.length ? `<table><tbody>${low.slice(0, 8).map((i) => `<tr><td>${esc(i.name)}</td><td class="n"><span class="b ${(+i.qty || 0) <= 0 ? "bad" : "warn"}">${esc((+i.qty || 0) <= 0 ? "Finished" : fq(i, i.qty))}</span></td></tr>`).join("")}</tbody></table>${low.length > 8 ? `<p class="mute" style="margin-top:.6rem"><a href="#inventory">See all ${low.length}</a></p>` : ""}` : empty("Everything is above its alert level.")}</div>
+      <div class="card"><h2>Low or finished stock</h2>${low.length ? `<table><tbody>${low.slice(0, 8).map((i) => `<tr><td>${esc(i.name + brTag(i))}</td><td class="n"><span class="b ${(+i.qty || 0) <= 0 ? "bad" : "warn"}">${esc((+i.qty || 0) <= 0 ? "Finished" : fq(i, i.qty))}</span></td></tr>`).join("")}</tbody></table>${low.length > 8 ? `<p class="mute" style="margin-top:.6rem"><a href="#inventory">See all ${low.length}</a></p>` : ""}` : empty("Everything is above its alert level.")}</div>
       <div class="card"><h2>Money received by method</h2>${bars([["Cash", M.cash], ["POS", M.pos], ["Transfer", M.transfer]].filter((x) => x[1] > 0))}</div>
       <div class="card"><h2>Food ready</h2>${counter.length ? `<table><thead><tr><th>Food</th><th class="n">Kitchen</th><th class="n">Counter</th></tr></thead><tbody>${counter.map((m) => `<tr><td>${esc(m.name)}</td><td class="n">${r2(m.kitchenQty || 0)}</td><td class="n"><b>${r2(m.posQty || 0)}</b></td></tr>`).join("")}</tbody></table>` : empty("No cooked food in the kitchen or at the counter.")}</div>
       <div class="card"><h2>Best sellers</h2>${bars(best, (v) => v + " sold", 6)}</div>
@@ -628,6 +691,9 @@ function addCart(id, d) {
 const cartLines = () => [...S.cart].map(([id, qty]) => ({ m: menuItem(id), qty })).filter((x) => x.m);
 const cartTotal = () => sum(cartLines(), (x) => x.qty * (+x.m.price || 0));
 RENDER.sales = () => {
+  $("#p-sales .pos").hidden = !curB(); $("#br-need") && ($("#br-need").hidden = !!curB());
+  if (!curB()) { if (!$("#br-need")) $("#p-sales").insertAdjacentHTML("afterbegin", '<div class="card" id="br-need"><h2>Choose a branch</h2><p class="mute">Sales are recorded per branch. Pick the branch at the top of the page to start selling.</p></div>'); $("#tillbar").hidden = true; return; }
+  $("#tillbar").hidden = false;
   const items = activeMenu(), cats = [...new Set(items.map((m) => m.cat || "Other"))].sort(catSort);
   if (S.cat !== "All" && !cats.includes(S.cat)) S.cat = "All";
   $("#cats").innerHTML = ["All", ...cats].map((c) => `<button type="button" class="chip" data-c="${esc(c)}" aria-pressed="${c === S.cat}">${esc(c)}</button>`).join("");
@@ -663,6 +729,7 @@ function tillBar() {
   $("#t-open") && ($("#t-open").onclick = openTill); $("#t-close") && ($("#t-close").onclick = closeTill);
 }
 function openTill() {
+  if (!needBr()) return;
   modal({
     title: "Open till", submit: "Open till",
     body: `<p class="mute">Count the cash in the drawer before the first sale. This is your starting cash (float). At closing, the system works out how much cash, POS and transfer you should have.</p>
@@ -678,13 +745,13 @@ async function tillSales(t) {
   const s = await getDocs(query(col("orders"), where("tillId", "==", t.id)));
   return rows(s);
 }
-async function closeTill() {
-  const t = S.till; if (!t) return;
+async function closeTill(t0) {
+  const t = t0 && t0.id ? t0 : S.till; if (!t) return;
   let O; try { O = await tillSales(t); } catch (e) { return toast("Could not load this till's sales. Check the internet and try again.", true); }
   const ok = O.filter((o) => o.status !== "void"), exp = { cash: t.float + sum(ok, (o) => o.pay?.cash), pos: sum(ok, (o) => o.pay?.pos), transfer: sum(ok, (o) => o.pay?.transfer) };
   modal({
     title: "Close till", submit: "Close till", wide: true,
-    body: `<div class="sum"><div><span>Sales on this till</span><b>${ok.length} · ${money(sum(ok, (o) => o.total))}</b></div><div><span>Cancelled on this till</span><span>${O.length - ok.length}</span></div></div>
+    body: `${t.by !== S.u.uid ? `<div class="note warn">You are closing ${esc(t.byName)}'s till in ${esc(brName(t.branch))}. Count the drawer with a witness.</div>` : ""}<div class="sum"><div><span>Sales on this till</span><b>${ok.length} · ${money(sum(ok, (o) => o.total))}</b></div><div><span>Cancelled on this till</span><span>${O.length - ok.length}</span></div></div>
       <p class="mute">Count the money and type what you actually have. Don't look at the expected figures first; they show after you type.</p>
       <div class="grid2"><label>Cash counted in the drawer (₦)<input name="c" type="number" min="0" step="1"></label><label>POS total from the POS machine's end-of-day slip (₦)<input name="p" type="number" min="0" step="1"></label></div>
       <label>Transfers confirmed in the bank app (₦)<input name="t" type="number" min="0" step="1"></label>
@@ -702,13 +769,14 @@ async function closeTill() {
       if (variance && !f.n.value.trim()) fail("There is a difference of " + money(variance) + ". Write a note explaining it.");
       const bt = writeBatch(db);
       bt.update(doc(db, "tills", t.id), { status: "closed", closedBy: S.u.uid, closedByName: byName(), closedAt: serverTimestamp(), counted: got, expected: exp, variance, sales: ok.length, total: sum(ok, (o) => o.total), note: f.n.value.trim() });
-      if (variance) lg(bt, "Till closed with difference", `${byName()}: ${money(variance)} · ${f.n.value.trim()}`);
+      if (variance) lg(bt, "Till closed with difference", `${t.byName}${t.by !== S.u.uid ? " (closed by " + byName() + ")" : ""}: ${money(variance)} · ${f.n.value.trim()}`);
       await commit(bt); toast(variance ? `Till closed. Difference ${money(variance)} recorded.` : "Till closed and balanced.");
     }
   });
 }
 
 function charge() {
+  if (!needBr()) return;
   const CL = cartLines(), total = Math.round(cartTotal()); if (!CL.length) return;
   if (!S.till) return toast("Open your till first (button above the menu).", true);
   $("#cart").classList.remove("open");
@@ -760,9 +828,9 @@ function charge() {
       const bt = writeBatch(db), ref = doc(col("orders"));
       const items = cartLines().map(({ m: it, qty }) => {
         const line = { id: it.id, name: it.name, qty, price: Math.round(+it.price || 0), unit: it.unit || "plate" };
-        if (it.kind === "cooked") bt.update(doc(db, "menu", it.id), { posQty: increment(-qty) });
+        if (it.kind === "cooked") bt.update(doc(db, "menu", it.id), qUpd({ pos: -qty }));
         if (it.kind === "stock" && it.invId && inv(it.invId)) {
-          const i = inv(it.invId), q = qty * (+it.usePer || 1), t = takeOut(i, q);   // drinks come from the fridge first, then the store
+          const i = inv(it.invId), q = qty * (+it.usePer || 1), t = takeOut(i, q);   // the drink item of this branch   // drinks come from the fridge first, then the store
           bt.update(doc(db, "inventory", i.id), t.upd); line.took = t.took; line.cost = Math.round(q * costUse(i));
         }
         return line;
@@ -826,11 +894,11 @@ function voidSale(o) {
       bt.update(doc(db, "orders", o.id), { status: "void", voidReason: reason, voidBy: S.u.uid, voidByName: byName(), voidAt: serverTimestamp() });
       (o.items || []).forEach((i) => {
         const m = menuItem(i.id); if (!m) return;
-        if (m.kind === "cooked") bt.update(doc(db, "menu", m.id), { posQty: increment(i.qty) });
-        if (m.kind === "stock" && m.invId && inv(m.invId)) {
+        if (m.kind === "cooked") bt.update(doc(db, "menu", m.id), qUpd({ pos: i.qty }, o.branch || "main"));
+        if (m.kind === "stock" && m.invId && inv(m.invId, o.branch || "main")) {
           const q = i.qty * (+m.usePer || 1), upd = { qty: increment(q) };
           ["fridge", "freezer"].forEach((l) => { if (i.took?.[l]) upd["cold." + l] = increment(i.took[l]); });
-          bt.update(doc(db, "inventory", m.invId), upd);
+          bt.update(doc(db, "inventory", inv(m.invId, o.branch || "main").id), upd);
         }
       });
       lg(bt, "Cancelled sale", `${o.no} · ${money(o.total)} · ${reason}`);
@@ -896,6 +964,7 @@ function lineRefresh(f) {
   });
 }
 function cookDlg() {
+  if (!needBr()) return;
   const C = cooked(); if (!C.length) return toast("No cooked foods on the menu yet.", true);
   modal({
     title: "Record cooking", submit: "Save cooking record", wide: true,
@@ -908,7 +977,7 @@ function cookDlg() {
       const fill = () => {
         const m = menuItem(f.m.value), c = num(f.c.value);
         $("#ck-c").textContent = `How many ${m.container || "cooler"}s?`;
-        $("#ings").innerHTML = (m.recipe || []).map((r) => cookLine(r.inv, r2(r.qty * c))).join("") || cookLine();
+        $("#ings").innerHTML = (m.recipe || []).map((r) => cookLine(inv(r.inv)?.id || "", r2(r.qty * c))).join("") || cookLine();
         cookRefresh(f, true); calc();
       };
       const calc = () => {
@@ -933,13 +1002,14 @@ function cookDlg() {
       if (!ings.length) fail("Add at least one ingredient used.");
       const units = r2(c * m.perC), bt = writeBatch(db);
       bt.set(doc(col("production")), { menuId: m.id, name: m.name, containers: c, container: m.container || "cooler", units, unit: m.unit || "plate", ings, cost: sum(ings, (x) => x.cost), expected: Math.round(units * m.price), ...stamp0() });
-      ings.forEach((x) => bt.update(doc(db, "inventory", x.id), takeOut(inv(x.id), x.qty, x.from).upd));
-      bt.update(doc(db, "menu", m.id), { kitchenQty: increment(units) });
+      ings.forEach((x) => bt.update(doc(db, "inventory", x.id), takeOut(invExact(x.id), x.qty, x.from).upd));
+      bt.update(doc(db, "menu", m.id), qUpd({ kit: units }));
       await commit(bt); toast(`${units} ${m.unit || "plate"}s of ${m.name} added to the kitchen`);
     }
   });
 }
 function moveDlg() {
+  if (!needBr()) return;
   const C = cooked().filter((m) => (m.kitchenQty || 0) > 0);
   if (!C.length) return toast("No cooked food is waiting in the kitchen. Record cooking first.", true);
   modal({
@@ -960,12 +1030,13 @@ function moveDlg() {
       if (!(u > 0)) fail("Enter how many were moved."); if (u > (m.kitchenQty || 0) + 1e-9) fail(`Only ${r2(m.kitchenQty)} in the kitchen.`); if (!rc) fail("Enter who received it at the counter.");
       const bt = writeBatch(db);
       bt.set(doc(col("transfers")), { menuId: m.id, name: m.name, units: u, unit: m.unit || "plate", containers: num(f.c.value) || 0, container: m.container || "cooler", value: Math.round(u * m.price), receiver: rc, ...stamp0() });
-      bt.update(doc(db, "menu", m.id), { kitchenQty: increment(-u), posQty: increment(u) });
+      bt.update(doc(db, "menu", m.id), qUpd({ kit: -u, pos: u }));
       await commit(bt); toast(`${u} ${m.unit || "plate"}s of ${m.name} now at the counter`);
     }
   });
 }
 function woDlg() {
+  if (!needBr()) return;
   const C = cooked().filter((m) => (m.kitchenQty || 0) > 0 || (m.posQty || 0) > 0);
   if (!C.length) return toast("There is no cooked food to write off.", true);
   modal({
@@ -980,12 +1051,13 @@ function woDlg() {
       if (f.r.value === "Other" && !f.d.value.trim()) fail("Explain the reason.");
       const bt = writeBatch(db);
       bt.set(doc(col("writeoffs")), { kind: "writeoff", menuId: m.id, name: m.name, unit: m.unit || "plate", from: w, units: u, value: Math.round(u * m.price), reason: f.r.value + (f.d.value.trim() ? ": " + f.d.value.trim() : ""), ...stamp0() });
-      bt.update(doc(db, "menu", m.id), { [w === "counter" ? "posQty" : "kitchenQty"]: increment(-u) });
+      bt.update(doc(db, "menu", m.id), qUpd({ [w === "counter" ? "pos" : "kit"]: -u }));
       await commit(bt); toast("Written off");
     }
   });
 }
 function countDlg() {
+  if (!needBr()) return;
   const C = cooked().filter((m) => (m.posQty || 0) !== 0);
   if (!C.length) return toast("There is no food at the counter to count.", true);
   modal({
@@ -1001,7 +1073,7 @@ function countDlg() {
         const counted = Math.round(num(v)), diff = r2((m.posQty || 0) - counted); if (!diff) return;
         n++; if (diff > 0) miss += diff * m.price;
         bt.set(doc(col("writeoffs")), { kind: "count", menuId: m.id, name: m.name, unit: m.unit || "plate", from: "counter", units: diff, value: Math.round(diff * m.price), reason: "Counter count" + (f.n.value.trim() ? ": " + f.n.value.trim() : ""), ...stamp0() });
-        bt.update(doc(db, "menu", m.id), { posQty: increment(-diff) });
+        bt.update(doc(db, "menu", m.id), qUpd({ pos: -diff }));
       });
       if (!n) { toast("Count matches the system. Nothing to change."); return; }
       await commit(bt); toast(miss > 0 ? `Count saved. Missing food worth ${money(miss)} recorded.` : "Count saved.");
@@ -1034,7 +1106,7 @@ RENDER.inventory = () => {
   $("#i-k").innerHTML = kpi("Items tracked", act.length, "") + kpi("Value in stock", money(val), "At last purchase cost") + kpi("Low or finished", low, low ? "Restock soon" : "All fine") + kpi("Items in fridge or freezer", cold, "");
   const ed = can("inventory"), mv = ed || can("moves"), cell = (i, l) => { const v = locQ(i, l); return v ? esc(fq(i, v)) : '<span class="mute">—</span>'; };
   $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th><th>Store</th><th>Fridge</th><th>Freezer</th><th>Total</th><th>Alert at</th><th>Status</th><th></th></tr></thead><tbody>
-    ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
+    ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${S.br === "all" && multiBr() ? `<span class="b info">${esc(brName(i.branch))}</span> ` : ""}${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
       <td>${cell(i, "store")}</td><td>${cell(i, "fridge")}</td><td>${cell(i, "freezer")}</td><td><b>${esc(fq(i, i.qty || 0))}</b><br><small>${money((i.qty || 0) * costUse(i))}</small></td>
       <td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">Not set</span>'}</td>
       <td>${(i.qty || 0) <= 0 ? '<span class="b bad">Finished</span>' : isLow(i) ? '<span class="b warn">Low</span>' : '<span class="b ok">OK</span>'}</td>
@@ -1050,7 +1122,7 @@ const unitSel = (name, val, none) => { const known = UNITS.includes(val) || !val
 const unitVal = (f, name) => f[name].value === "__other" ? f[name + "_o"].value.trim() : f[name].value;
 const unitOther = (f, names) => names.forEach((n) => { const o = f[n + "_o"]; o.hidden = f[n].value !== "__other"; if (!o.hidden) o.focus(); });
 function invDlg(i) {
-  const n = !i; i = i || { cat: "Food stuff", unit: "bag", useUnit: "", per: 1, cost: 0 };
+  const n = !i; if (n && !needBr()) return; i = i || { cat: "Food stuff", unit: "bag", useUnit: "", per: 1, cost: 0 };
   const hasSmall = per(i) > 1 && i.useUnit && i.useUnit !== i.unit, lowSmall = hasSmall && lowAt(i) % per(i) !== 0;
   modal({
     title: n ? "Add item" : "Edit " + esc(i.name),
@@ -1085,7 +1157,7 @@ function invDlg(i) {
       if (n && S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) fail("An item with this name already exists.");
       const bt = writeBatch(db);
       if (n) { const q = r2(num(f.q.value) * p), cold = { fridge: f.ql.value === "fridge" ? q : 0, freezer: f.ql.value === "freezer" ? q : 0 };
-        bt.set(doc(col("inventory")), { ...d, qty: q, cold, active: true }); lg(bt, "Added inventory item", `${name} · opening ${num(f.q.value)} ${u} in ${LOCN[f.ql.value]}`); }
+        bt.set(doc(col("inventory")), { ...d, qty: q, cold, active: true, branch: curB() || "main" }); lg(bt, "Added inventory item", `${name} · opening ${num(f.q.value)} ${u} in ${LOCN[f.ql.value]}`); }
       else { bt.update(doc(db, "inventory", i.id), { ...d, active: !f.h.checked }); lg(bt, "Edited inventory item", name); }
       await commit(bt); toast("Saved");
     }
@@ -1093,6 +1165,7 @@ function invDlg(i) {
 }
 // Count one place (store, fridge or freezer) and record any difference
 function adjDlg(i, pre) {
+  if (!needBr()) return;
   const two = per(i) > 1 && i.useUnit !== i.unit;
   const split = (q) => { const w = two ? Math.floor(q / per(i) + 1e-9) : r2(q); return [w, two ? r2(q - w * per(i)) : 0]; };
   modal({
@@ -1141,6 +1214,7 @@ function stockCard(i) {
 }
 // Move stock between store, fridge and freezer. The total stays the same.
 function moveStockDlg(i0) {
+  if (!needBr()) return;
   const L = S.inv.filter((i) => i.active !== false && (+i.qty || 0) > 0); if (!L.length) return toast("There is no stock to move.", true);
   modal({
     title: "Move stock",
@@ -1245,7 +1319,7 @@ const lineItems = (f) => $$("#pls .ln", f).map((l) => { const i = inv(l.querySel
 // Put received goods into Inventory (and update the item's latest cost)
 function stockIn(bt, items, qtys) {
   items.forEach((x, k) => {
-    const i = inv(x.id), q = r2((qtys ? qtys[k] : x.qty) * x.mult); if (!i || !(q > 0)) return;
+    const i = invExact(x.id), q = r2((qtys ? qtys[k] : x.qty) * x.mult); if (!i || !(q > 0)) return;
     const upd = { qty: increment(q) }; if (x.to && x.to !== "store") upd["cold." + x.to] = increment(q);
     if (x.cost) upd.cost = Math.round(x.cost * per(i) / x.mult);
     bt.update(doc(db, "inventory", i.id), upd);
@@ -1254,6 +1328,7 @@ function stockIn(bt, items, qtys) {
 // A debt: type "in" = owed to us, "out" = we owe
 const newDebt = (bt, d) => { const ref = doc(col("debts")); bt.set(ref, { phone: "", desc: "", items: [], refId: "", src: "manual", ...d, paid: 0, balance: d.amount, status: "open", ...stamp0() }); return ref; };
 function purDlg() {
+  if (!needBr()) return;
   if (!S.inv.length) return toast("Add inventory items first.", true);
   modal({
     title: "New purchase", submit: "Save purchase", wide: true,
@@ -1312,7 +1387,7 @@ function goodsDlg(d) {
       const left = (d.items || []).map((x, k) => ({ ...x, qty: r2(x.qty - got[k]) })), bal = Math.max(0, d.balance - value);
       const bt = writeBatch(db); stockIn(bt, d.items || [], got);
       bt.update(doc(db, "debts", d.id), { items: left, paid: increment(value), balance: bal, status: bal > 0 && left.some((i) => i.qty > 0) ? "open" : "settled" });
-      bt.set(doc(col("debtpays")), { debtId: d.id, type: d.type, party: d.party, amount: value, method: "goods", note: f.n.value.trim() || (d.items || []).map((x, k) => got[k] ? `${r2(got[k])} ${pl(x.unit, got[k])} ${x.name}` : "").filter(Boolean).join(", "), ...stamp0() });
+      bt.set(doc(col("debtpays")), { debtId: d.id, type: d.type, party: d.party, amount: value, method: "goods", note: f.n.value.trim() || (d.items || []).map((x, k) => got[k] ? `${r2(got[k])} ${pl(x.unit, got[k])} ${x.name}` : "").filter(Boolean).join(", "), ...stamp0(), branch: d.branch || "main" });
       await commit(bt); toast(bal > 0 ? `Received. Supplier still owes goods worth ${money(bal)}.` : "All goods received. Debt settled.");
     }
   });
@@ -1335,7 +1410,7 @@ SHELL.debts = () => {
   $("#db-l").onclick = (e) => { const b = e.target.closest("button[data-id]"); if (!b) return; const d = S.debts.find((x) => x.id === b.dataset.id);
     if (b.dataset.a === "g") goodsDlg(d); else if (b.dataset.a === "p") payDebtDlg(d); else debtView(d); };
 };
-const debtNo = (d) => "D" + String(S.debts.indexOf(d) + 1).padStart(4, "0");
+const debtNo = (d) => "D" + String((S.raw.debts || []).findIndex((x) => x.id === d.id) + 1).padStart(4, "0");
 RENDER.debts = () => {
   const T = S.dTab, open = (t) => S.debts.filter((d) => d.type === t && d.status === "open");
   $$("#p-debts .tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.t === T)));
@@ -1356,6 +1431,7 @@ RENDER.debts = () => {
   $("#db-p").innerHTML = tbl(["Date and time", "Debt", "Who", "How", "#Amount", "Note", "Recorded by"], P.map((p) => { const d = S.debts.find((x) => x.id === p.debtId); return [esc(fDT(p.at)), d ? debtNo(d) : "", esc(p.party), p.method === "goods" ? '<span class="b info">Goods delivered</span>' : PLAB[p.method] || esc(p.method), money(p.amount), esc(p.note || ""), esc(p.byName)]; }), "Nothing recorded in this period.");
 };
 function addDebtDlg(type) {
+  if (!needBr()) return;
   modal({
     title: type === "in" ? "Record someone who owes us" : "Record someone we owe",
     body: `<div class="grid2"><label>Name<input name="n" maxlength="80" required placeholder="${type === "in" ? "e.g. Supplier, staff member" : "e.g. Supplier, landlord"}"></label><label>Phone<input name="ph" type="tel" maxlength="20"></label></div>
@@ -1382,7 +1458,7 @@ function payDebtDlg(d) {
       const a = Math.round(num(f.a.value)); if (!(a > 0)) fail("Enter the amount."); if (a > d.balance) fail("That is more than the balance.");
       const bal = d.balance - a, bt = writeBatch(db);
       bt.update(doc(db, "debts", d.id), { paid: increment(a), balance: bal, status: bal > 0 ? "open" : "settled", ...(bal > 0 ? {} : { items: (d.items || []).map((i) => ({ ...i, qty: 0 })) }) });
-      bt.set(doc(col("debtpays")), { debtId: d.id, type: d.type, party: d.party, amount: a, method: f.m.value, note: f.r.value.trim(), ...stamp0() });
+      bt.set(doc(col("debtpays")), { debtId: d.id, type: d.type, party: d.party, amount: a, method: f.m.value, note: f.r.value.trim(), ...stamp0(), branch: d.branch || "main" });
       await commit(bt); toast(bal > 0 ? `Recorded. ${money(bal)} still outstanding.` : "Recorded. This debt is settled.");
     }
   });
@@ -1405,7 +1481,7 @@ async function debtView(d) {
 SHELL.expenses = () => {
   $("#p-expenses").innerHTML = `<div class="ph"><p class="mute" id="ex-s"></p><span class="sp"></span><button class="btn" id="ex-n">+ New expense</button></div>
     <div class="cols"><div class="card"><div class="tw" id="ex-l"></div></div><div class="card"><h2>By category</h2><div id="ex-c"></div></div></div>`;
-  $("#ex-n").onclick = () => modal({
+  $("#ex-n").onclick = () => needBr() && modal({
     title: "New expense",
     body: `<label>Category<select name="c">${EXP_CATS.map((c) => opt(c)).join("")}</select></label><label>What was it for?<input name="d" maxlength="100" required placeholder="e.g. Refill of 2 gas cylinders"></label>
       <label>Amount (₦)<input name="a" type="number" min="1" step="1" required></label>
@@ -1435,6 +1511,7 @@ RENDER.expenses = () => {
 SHELL.reports = () => {
   $("#p-reports").innerHTML = `<div class="ph noprint"><p class="mute" id="rp-s"></p><span class="sp"></span><button class="btn ghost" id="rp-x">Export sales (CSV)</button><button class="btn" id="rp-p">Print or save as PDF</button></div><div id="rp" style="display:grid;gap:1.5rem"></div>`;
   $("#rp-p").onclick = () => { document.body.classList.add("p-rp"); window.print(); };
+  $("#rp").onclick = (e) => { const b = e.target.closest("[data-till]"); if (b) closeTill(S.tills.find((t) => t.id === b.dataset.till)); };
   $("#rp-x").onclick = () => { if (!S.built.has("orders")) { SHELL.orders(); S.built.add("orders"); } $("#o-x").click(); };
 };
 const tbl = (head, rowsA, msg = "Nothing recorded in this period.") => rowsA.length ? `<div class="tw"><table><thead><tr>${head.map((h) => `<th${h.startsWith("#") ? ' class="n"' : ""}>${h.replace(/^#/, "")}</th>`).join("")}</tr></thead><tbody>${rowsA.map((r) => `<tr>${r.map((c, i) => `<td${head[i].startsWith("#") ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : empty(msg);
@@ -1453,7 +1530,7 @@ RENDER.reports = () => {
   const adjLoss = sum(S.adj.filter((a) => a.diff < 0), (a) => -a.value), shortDel = sum(S.debts.filter((d) => d.status === "open" && d.type === "in"), (d) => d.balance);
   const owe = sum(S.debts.filter((d) => d.status === "open" && d.type === "out"), (d) => d.balance), TC = S.tills.filter((t) => t.status === "closed");
   const pct = (v) => (rev ? Math.round(v / rev * 1000) / 10 + "%" : "—");
-  $("#rp-s").textContent = range().txt;
+  $("#rp-s").textContent = range().txt + " · " + (S.br === "all" ? "All branches" : brName(curB()));
   const cashier = {};
   O.forEach((o) => { const c = cashier[o.byName || "?"] ||= { n: 0, t: 0, cash: 0, pos: 0, transfer: 0, v: 0 }; c.n++; c.t += o.total; c.cash += o.pay?.cash || 0; c.pos += o.pay?.pos || 0; c.transfer += o.pay?.transfer || 0; });
   V.forEach((o) => { const c = cashier[o.byName || "?"] ||= { n: 0, t: 0, cash: 0, pos: 0, transfer: 0, v: 0 }; c.v++; });
@@ -1462,7 +1539,7 @@ RENDER.reports = () => {
     const sd = sum(items.filter((i) => i.id === m.id), (i) => i.qty), w = sum(wo.filter((x) => x.menuId === m.id), (x) => x.units), ms = sum(S.wo.filter((x) => x.kind === "count" && x.menuId === m.id), (x) => x.units);
     return { m, ck, mv, sd, w, ms };
   }).filter((r) => r.ck || r.mv || r.sd || r.w || r.ms || r.m.posQty || r.m.kitchenQty);
-  $("#rp").innerHTML = `
+  $("#rp").innerHTML = `${brCompare()}
   <div class="kpis">${kpi("Revenue", money(rev), O.length + " sales")}${kpi("Gross profit", money(gp), "Margin " + pct(gp))}${kpi("Net profit", money(np), "Margin " + pct(np))}${kpi("Cash expected in till", money(MI.cash - MO.cash), "Cash in − cash paid out")}</div>
   <div class="cols">
     <div class="card"><h2>Income statement</h2><p class="mute" style="margin:-.5rem 0 1rem">${esc(range().txt)}</p>
@@ -1486,7 +1563,7 @@ RENDER.reports = () => {
       </tbody></table></div>
   </div>
   <div class="card"><h2>Till closings</h2><p class="mute" style="margin:-.5rem 0 1rem">Each cashier opens a till with starting cash and closes it by counting. Differences are shortages (−) or extra (+).</p>
-    ${tbl(["Opened", "Closed", "Cashier", "#Sales", "#Expected", "#Counted", "#Difference", "Note"], S.tills.map((t) => [fShort(t.at), t.status === "open" ? '<span class="b warn">Still open</span>' : fShort(toD(t.closedAt)), esc(t.byName), t.status === "open" ? "" : money(t.total || 0),
+    ${tbl(["Opened", "Closed", "Cashier", "#Sales", "#Expected", "#Counted", "#Difference", "Note"], S.tills.map((t) => [fShort(t.at), t.status === "open" ? `<span class="b warn">Still open</span> <button class="btn ghost sm noprint" data-till="${t.id}">Close it</button>` : fShort(toD(t.closedAt)), esc(t.byName) + (multiBr() ? `<br><small>${esc(brName(t.branch))}</small>` : ""), t.status === "open" ? "" : money(t.total || 0),
       t.expected ? money(t.expected.cash + t.expected.pos + t.expected.transfer) : "", t.counted ? money(t.counted.cash + t.counted.pos + t.counted.transfer) : "", t.status === "open" ? "" : `<span class="b ${t.variance < 0 ? "bad" : t.variance > 0 ? "info" : "ok"}">${t.variance ? money(t.variance) : "Balanced"}</span>`, esc(t.note || "")]), "No tills opened in this period.")}</div>
   <div class="card"><h2>Food check: kitchen to counter to sales</h2><p class="mute" style="margin:-.5rem 0 1rem">For each cooked food: what was cooked, moved, sold and written off. "Missing" comes from counter counts.</p>
     ${tbl(["Food", "#Cooked", "#Moved to counter", "#Sold", "#Written off", "#Missing at count", "#Now in kitchen", "#Now at counter"], recon.map((r) => [esc(r.m.name), r2(r.ck), r2(r.mv), r2(r.sd), r2(r.w), r.ms > 0 ? `<span class="b bad">${r2(r.ms)}</span>` : r2(r.ms), r2(r.m.kitchenQty || 0), r2(r.m.posQty || 0)]))}</div>
@@ -1595,7 +1672,7 @@ function camUse() {
    ADMIN SETTINGS: staff and permissions, menu and prices, restaurant, activity
    ===================================================================== */
 SHELL.admin = () => {
-  const tabs = [OWNER && ["staff", "Staff and roles"], (OWNER || can("prices")) && ["menu", "Menu and prices"], OWNER && ["rest", "Restaurant details"], OWNER && ["log", "Activity log"]].filter(Boolean);
+  const tabs = [OWNER && ["staff", "Staff and roles"], OWNER && ["br", "Branches"], (OWNER || can("prices")) && ["menu", "Menu and prices"], OWNER && ["rest", "Restaurant and security"], OWNER && ["log", "Activity log"]].filter(Boolean);
   S.adminTab = tabs[0][0];
   $("#p-admin").innerHTML = `<div class="tabs" role="tablist">${tabs.map((t) => `<button role="tab" data-t="${t[0]}" aria-selected="${t[0] === S.adminTab}">${t[1]}</button>`).join("")}</div><div id="ad"></div>`;
   $("#p-admin .tabs").onclick = (e) => { const b = e.target.closest("[data-t]"); if (!b) return; S.adminTab = b.dataset.t; S.staffDirty = false; $$("#p-admin .tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b))); adminBuild(); };
@@ -1609,15 +1686,20 @@ function adminBuild() {
       <div class="mxw" id="mx"></div>
       <div class="row" style="margin-top:1rem"><button class="btn" id="mx-s" disabled>Save role changes</button><button class="btn ghost" id="mx-a">+ Add a job title</button><span class="mute" id="mx-m"></span></div>
       <details class="legend"><summary>What each permission means</summary><dl>${PERMS.map((p) => `<dt>${p[1]}</dt><dd>${p[2]}</dd>`).join("")}</dl></details></div>
-      <div class="card" style="margin-top:1.5rem"><h2>Staff</h2><p class="mute" style="margin:-.5rem 0 1rem">New staff press <b>Request access</b> on the sign-in screen and appear here. Give them a job title and approve. Suspend anyone who leaves; their login stops working at once.</p><div id="st"></div></div>`;
+      <div class="card" style="margin-top:1.5rem"><h2>Staff</h2><p class="mute" style="margin:-.5rem 0 1rem">New staff press <b>Request access</b> on the sign-in screen and appear here. Give them a job title and a branch, then approve.<br><b>Suspend</b> stops access for now (for example during a query or leave). <b>Remove</b> is for someone who has left the job. Either way their login stops working at once and they are signed out.</p><div id="st"></div></div>`;
     $("#mx").addEventListener("change", () => { S.staffDirty = true; $("#mx-s").disabled = false; $("#mx-m").textContent = "Unsaved changes"; });
     $("#mx-s").onclick = saveRoles;
     $("#mx-a").onclick = () => modal({ title: "Add a job title", submit: "Add",
       body: `<label>Job title<input name="n" maxlength="30" placeholder="e.g. Bartender, Head chef"></label><p class="hint">It starts with no boxes ticked. Tick its boxes in the table, then save.</p>`,
       onSubmit: async (f) => { const n = f.n.value.trim(); if (!n) fail("Enter the job title."); const k = n.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 24);
         if (roleOf(k)) fail("That job title already exists."); const bt = writeBatch(db); bt.update(doc(db, "settings", "main"), { ["roles." + k]: { name: n, perms: [] } }); lg(bt, "Added job title", n); await commit(bt); S.staffDirty = false; toast("Added. Tick its boxes in the table."); } });
-    $("#st").addEventListener("change", (e) => { const r = e.target.closest("tr[data-id]"); if (r) { (S.roleDraft ||= {})[r.dataset.id] = e.target.value; r.querySelector("[data-a=save]")?.removeAttribute("hidden"); } });
+    $("#st").addEventListener("change", (e) => { const r = e.target.closest("tr[data-id]"); if (!r) return; const d = ((S.roleDraft ||= {})[r.dataset.id] ||= {}); d[e.target.name] = e.target.value; r.querySelector("[data-a=save]")?.removeAttribute("hidden"); });
     $("#st").addEventListener("click", staffAct);
+  } else if (t === "br") {
+    ad.innerHTML = `<div class="card" style="margin-top:1.25rem"><div class="ph"><h2 class="sp">Branches</h2><button class="btn" id="br-a">+ Add a branch</button></div>
+      <p class="mute" style="margin:.4rem 0 1rem">Each branch has its own stock, kitchen and counter food, tills, sales, purchases, expenses and debts. The menu and prices are shared. Use the branch switch at the top of the page to see one branch or all branches together.</p><div class="tw" id="br-l"></div></div>`;
+    $("#br-a").onclick = () => brDlg();
+    $("#br-l").onclick = (e) => { const b = e.target.closest("[data-id]"); if (b) brDlg(brList().find((x) => x.id === b.dataset.id)); };
   } else if (t === "menu") {
     ad.innerHTML = `<div class="ph" style="margin:1.25rem 0"><input type="search" id="mn-q" placeholder="Search menu" style="max-width:340px" aria-label="Search menu"><span class="sp"></span><button class="btn" id="mn-a">+ Add food or drink</button></div><div class="card"><div class="tw" id="mn-l"></div></div>
       <div class="card" style="margin-top:1.5rem"><h2>Price changes</h2><div class="tw" id="mn-h"></div></div>`;
@@ -1634,13 +1716,17 @@ function adminBuild() {
         <div class="sigbox"><img id="sg-i" alt="Current signature" src="${esc(P.signature || SIG)}"></div>
         <label>Upload a new signature <span class="hint">(photo of a signature in dark ink on white paper)</span><input type="file" id="sg-f" accept="image/*"></label>
         ${P.signature ? '<button type="button" class="btn ghost sm" id="sg-d" style="justify-self:start">Use the original signature</button>' : ""}</fieldset>
+      <label>Sign out automatically after no activity for<select name="idle">${[[0, "Never"], [15, "15 minutes"], [30, "30 minutes"], [60, "1 hour"], [120, "2 hours"]].map(([v, l]) => opt(v, l, v === (P.idleMins ?? 30))).join("")}</select></label>
+      <p class="hint" style="margin-top:-.6rem">Protects phones and computers left open. Staff sign in again with their own password.</p>
       <p class="err" role="alert"></p><div><button class="btn">Save details</button></div></form>`;
     let sig = P.signature || "";
     $("#sg-f").onchange = async (e) => { const fl = e.target.files[0]; if (!fl) return; try { sig = await readSignature(fl); $("#sg-i").src = sig; toast("Signature ready. Press Save details."); } catch (x) { toast(x.message, true); } };
     $("#sg-d") && ($("#sg-d").onclick = () => { sig = ""; $("#sg-i").src = SIG; });
+    ad.insertAdjacentHTML("beforeend", `<div class="card" style="max-width:640px;margin-top:1.5rem"><h2>Backup</h2><p class="mute" style="margin:-.5rem 0 1rem">Download a copy of all the restaurant's records (sales, stock, purchases, expenses, debts, staff, logs) as one file. Keep it somewhere safe, for example once a week.</p><button class="btn ghost" id="bk">Download full backup</button></div>`);
+    $("#bk").onclick = backup;
     $("#rs").onsubmit = async (e) => {
       e.preventDefault(); const f = e.target; if (!f.n.value.trim()) return (f.querySelector(".err").textContent = "Enter the restaurant name.");
-      const bt = writeBatch(db); bt.update(doc(db, "settings", "main"), { name: f.n.value.trim(), address: f.a.value.trim(), phone: f.p.value.trim(), footer: f.f.value.trim(), blockSales: f.b.checked, signature: sig });
+      const bt = writeBatch(db); bt.update(doc(db, "settings", "main"), { name: f.n.value.trim(), address: f.a.value.trim(), phone: f.p.value.trim(), footer: f.f.value.trim(), blockSales: f.b.checked, signature: sig, idleMins: +f.idle.value });
       lg(bt, "Changed restaurant details", f.b.checked ? "Sell-only-what-is-at-counter ON" : "Sell-only-what-is-at-counter OFF");
       try { await commit(bt); toast("Details saved"); } catch (x) { f.querySelector(".err").textContent = x.message; }
     };
@@ -1660,29 +1746,71 @@ const roleSel = (cur) => `<select name="role" aria-label="Job title">${roleOf(cu
 async function staffAct(e) {
   const b = e.target.closest("button[data-a]"); if (!b) return;
   const tr = b.closest("tr[data-id]"), s = S.staff.find((x) => x.id === tr.dataset.id); if (!s) return;
-  const a = b.dataset.a, role = tr.querySelector("select[name=role]")?.value || s.role, perms = permsOf(role), rn = roleOf(role)?.[1] || role;
+  const a = b.dataset.a, role = tr.querySelector("select[name=role]")?.value || s.role, perms = permsOf(role), rn = roleOf(role)?.[1] || role, br = tr.querySelector("select[name=br]")?.value || s.branch || "all";
   const label = s.name || s.email, bt = writeBatch(db), ref = doc(db, "users", s.id);
   if ((a === "approve" || a === "save" || a === "reactivate") && !roleOf(role)) return toast("Choose a job title for " + label + " first.", true);
+  if ((a === "approve" || a === "save" || a === "reactivate") && !br) return toast("Choose which branch " + label + " works in.", true);
   if ((a === "approve" || a === "save" || a === "reactivate") && !Object.keys(perms).length) return toast(`The job "${rn}" has no boxes ticked. Tick its boxes in the table above first.`, true);
-  if (a === "approve") { bt.update(ref, { status: "active", role, perms, approvedBy: S.u.uid, approvedAt: serverTimestamp() }); lg(bt, "Approved staff", `${label} as ${rn}`); }
-  if (a === "save") { bt.update(ref, { role, perms }); lg(bt, "Changed job title", `${label} → ${rn}`); }
-  if (a === "reactivate") { bt.update(ref, { status: "active", role, perms }); lg(bt, "Gave access again", `${label} as ${rn}`); }
+  const bn = br === "all" ? "all branches" : brName(br);
+  if (a === "approve") { if (!s.emailVerified && !confirm(`${label} has not confirmed their email yet. Approve anyway?`)) return; bt.update(ref, { status: "active", role, perms, branch: br, approvedBy: S.u.uid, approvedAt: serverTimestamp() }); lg(bt, "Approved staff", `${label} as ${rn}, ${bn}`); }
+  if (a === "save") { bt.update(ref, { role, perms, branch: br }); lg(bt, "Changed staff", `${label} → ${rn}, ${bn}`); }
+  if (a === "reactivate") { bt.update(ref, { status: "active", role, perms, branch: br }); lg(bt, "Gave access again", `${label} as ${rn}, ${bn}`); }
   if (a === "suspend") { if (!confirm(`Suspend ${label}? They are signed out and cannot use the system until you give access again.`)) return; bt.update(ref, { status: "suspended", suspendedAt: serverTimestamp() }); lg(bt, "Suspended staff", label); }
-  if (a === "remove") { if (!confirm(`Remove ${label} from the staff list? Their past sales stay in the records.`)) return; bt.update(ref, { status: "removed" }); lg(bt, "Removed staff", label); }
+  const openT = (S.raw.tills || []).find((t) => t.by === s.id && t.status === "open");
+  if ((a === "remove" || a === "suspend") && openT) toast(`${label} still has a till open in ${brName(openT.branch)}. Close it from Financial reports → Till closings, counting the drawer with a witness.`, true);
+  if (a === "remove") { if (!confirm(`Remove ${label}? Use this when someone has left the job. They lose access at once and cannot request access again with this email. Their past records stay.`)) return; bt.update(ref, { status: "removed", removedAt: serverTimestamp() }); lg(bt, "Removed staff", label); }
   if (a === "decline") { if (!confirm(`Decline the request from ${label}?`)) return; bt.update(ref, { status: "removed" }); lg(bt, "Declined access request", label); }
   b.disabled = true;
-  try { await commit(bt); if (S.roleDraft) delete S.roleDraft[s.id]; toast("Saved"); RENDER.admin(); } catch (x) { toast(x.message, true); }
+  try { await commit(bt); if (S.roleDraft) delete S.roleDraft[s.id]; toast(a === "suspend" ? `${label} is suspended and signed out.` : a === "remove" ? `${label} has been removed.` : "Saved"); RENDER.admin(); } catch (x) { toast(x.message, true); }
   b.disabled = false;
 }
 function staffTable(L, kind) {
   if (!L.length) return empty(kind === "pend" ? "No new requests." : kind === "act" ? "No active staff yet." : "None.");
   const badge = (s) => kind === "pend" ? '<span class="b warn">Waiting</span>' : s.status === "active" ? '<span class="b ok">Active</span>' : s.status === "suspended" ? '<span class="b bad">Suspended</span>' : '<span class="b grey">Removed</span>';
-  return `<div class="tw"><table class="stt"><thead><tr><th>Name</th><th>Job title</th><th>Status</th><th>Since</th><th></th></tr></thead><tbody>${L.map((s) => `<tr data-id="${s.id}">
-    <td><b>${esc(s.name || s.email)}</b><br><small>${esc(s.email || "")}</small></td><td>${roleSel(S.roleDraft?.[s.id] || (kind === "pend" ? (roleOf(s.role) ? s.role : "cashier") : s.role))}</td><td>${badge(s)}</td>
+  const dr = (s) => S.roleDraft?.[s.id] || {}, brSelS = (s) => { const v = dr(s).br || s.branch || (multiBr() ? "" : "all");
+    return `<select name="br" aria-label="Branch">${v ? "" : opt("", "Choose a branch", true)}${opt("all", "All branches", v === "all")}${brList().map((b) => opt(b.id, b.name, b.id === v)).join("")}</select>`; };
+  return `<div class="tw"><table class="stt"><thead><tr><th>Name</th><th>Job title</th><th>Branch</th><th>Status</th><th>Since</th><th>Actions</th></tr></thead><tbody>${L.map((s) => `<tr data-id="${s.id}">
+    <td><b>${esc(s.name || s.email)}</b><br><small>${esc(s.email || "")}</small><br>${s.emailVerified ? '<span class="b ok">Email confirmed</span>' : '<span class="b warn">Email not confirmed</span>'}</td>
+    <td>${roleSel(dr(s).role || (kind === "pend" ? (roleOf(s.role) ? s.role : "cashier") : s.role))}</td><td>${brSelS(s)}</td><td>${badge(s)}</td>
     <td><small>${s.createdAt ? esc(fDT(toD(s.createdAt))) : ""}</small></td>
     <td><div class="row">${kind === "pend" ? '<button type="button" class="btn ok sm" data-a="approve">Approve</button><button type="button" class="btn danger sm" data-a="decline">Decline</button>'
-      : s.status === "active" ? '<button type="button" class="btn sm" data-a="save"${S.roleDraft?.[s.id] && S.roleDraft[s.id] !== s.role ? "" : " hidden"}>Save</button><button type="button" class="btn danger sm" data-a="suspend">Suspend</button>'
-      : '<button type="button" class="btn sm" data-a="reactivate">Give access again</button>' + (s.status === "suspended" ? '<button type="button" class="btn danger sm" data-a="remove">Remove</button>' : "")}</div></td></tr>`).join("")}</tbody></table></div>`;
+      : s.status === "active" ? `<button type="button" class="btn sm" data-a="save"${S.roleDraft?.[s.id] ? "" : " hidden"}>Save</button><button type="button" class="btn ghost sm" data-a="suspend" title="Stop access for now, for example during a query or leave">Suspend</button><button type="button" class="btn danger sm" data-a="remove" title="The person has left the job">Remove</button>`
+      : s.status === "suspended" ? '<button type="button" class="btn sm" data-a="reactivate">Give access again</button><button type="button" class="btn danger sm" data-a="remove">Remove</button>'
+      : '<button type="button" class="btn ghost sm" data-a="reactivate">Give access again</button>'}</div></td></tr>`).join("")}</tbody></table></div>`;
+}
+function brDlg(b) {
+  const n = !b;
+  modal({
+    title: n ? "Add a branch" : "Edit " + esc(b.name),
+    body: `<label>Branch name<input name="n" maxlength="40" value="${esc(b?.name || "")}" placeholder="e.g. GRA branch"></label><label>Location<input name="l" maxlength="80" value="${esc(b?.location || "")}" placeholder="e.g. 5 Tombia Street, GRA Phase 2, Port Harcourt"></label>
+      ${n ? `<label>Start its stock list by copying<select name="c">${opt("", "Nothing (empty stock list)")}${brList().map((x, k) => opt(x.id, x.name + "'s items (quantities start at 0)", k === 0)).join("")}</select></label>` : ""}`,
+    onSubmit: async (f) => {
+      const name = f.n.value.trim(); if (!name) fail("Enter the branch name.");
+      if (brList().some((x) => x.name.toLowerCase() === name.toLowerCase() && x.id !== b?.id)) fail("Another branch has this name.");
+      const bt = writeBatch(db); let L;
+      if (n) {
+        const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 16) + "-" + Math.random().toString(36).slice(2, 5);
+        L = [...brList(), { id, name, location: f.l.value.trim() }];
+        if (f.c.value) S.invAll.filter((i) => (i.branch || "main") === f.c.value && i.active !== false).forEach((i) => bt.set(doc(col("inventory")),
+          { name: i.name, cat: i.cat || "", unit: i.unit, useUnit: i.useUnit || i.unit, per: per(i), low: lowAt(i), reorder: i.reorder || 0, cost: i.cost || 0, qty: 0, cold: { fridge: 0, freezer: 0 }, active: true, branch: id }));
+        lg(bt, "Added branch", name);
+      } else { L = brList().map((x) => (x.id === b.id ? { ...x, name, location: f.l.value.trim() } : x)); lg(bt, "Edited branch", name); }
+      bt.update(doc(db, "settings", "main"), { branches: L });
+      await commit(bt); toast(n ? `${name} added. Switch to it at the top of the page.` : "Saved");
+    }
+  });
+}
+async function backup() {
+  const b = $("#bk"); b.disabled = true; b.textContent = "Preparing…";
+  try {
+    const out = { restaurant: S.set?.name, exportedAt: fDT(new Date()) };
+    for (const c of ["settings", "users", "menu", "inventory", "orders", "production", "transfers", "writeoffs", "purchases", "expenses", "adjustments", "moves", "debts", "debtpays", "tills", "logs"])
+      out[c] = (await getDocs(col(c))).docs.map((d) => ({ id: d.id, ...JSON.parse(JSON.stringify(d.data(), (k, v) => (v && typeof v.toDate === "function" ? v.toDate().toISOString() : v))) }));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" }));
+    a.download = `${(S.set?.name || "savoria").replace(/\W+/g, "-")}-backup-${ymd(new Date())}.json`; document.body.append(a); a.click(); a.remove();
+    const bt = writeBatch(db); lg(bt, "Downloaded backup", ""); commit(bt).catch(() => { });
+  } catch (e) { toast("Backup failed: " + errMsg(e), true); }
+  b.disabled = false; b.textContent = "Download full backup";
 }
 // Signature for the receipt stamp: make the paper white transparent and keep the ink
 function readSignature(file) {
@@ -1724,6 +1852,9 @@ RENDER.admin = () => {
       ${L.map((m) => `<tr><td><b>${esc(m.name)}</b></td><td>${esc(m.cat || "")}</td><td class="n">${money(m.price)}<br><small>per ${esc(m.unit || "plate")}</small></td><td>${track(m)}</td><td>${m.active === false ? '<span class="b grey">Hidden</span>' : '<span class="b ok">On sale</span>'}</td><td><button class="btn ghost sm" data-id="${m.id}">Edit</button></td></tr>`).join("")}</tbody></table>` : empty("No menu items yet.");
     const H = S.logs.filter((l) => l.action === "Price change");
     $("#mn-h").innerHTML = OWNER ? tbl(["Time", "Change", "By"], H.map((l) => [fShort(l.at), esc(l.details), esc(l.byName)]), "No price changes yet.") : empty("Only the owner can see the price history.");
+  } else if (t === "br") {
+    $("#br-l").innerHTML = tbl(["Branch", "Location", "#Active staff", "#Stock items", ""], brList().map((b) => [`<b>${esc(b.name)}</b>`, esc(b.location || ""), S.staff.filter((u) => u.status === "active" && (u.branch === b.id)).length,
+      S.invAll.filter((i) => (i.branch || "main") === b.id && i.active !== false).length, `<button class="btn ghost sm" data-id="${b.id}">Edit</button>`]));
   } else if (t === "log") {
     $("#lg-l").innerHTML = tbl(["Time (WAT)", "Who", "Action", "Details"], S.logs.map((l) => [fShort(l.at), esc(l.byName), `<b>${esc(l.action)}</b>`, esc(l.details)]), "No activity yet.");
   }
@@ -1742,9 +1873,9 @@ function menuDlg(m) {
       <div id="k-c" style="display:grid;gap:1rem">
         <div class="grid2"><label>Cooked food is kept in a<input name="ct" list="cont" maxlength="20" value="${esc(m.container || "cooler")}"></label><label><span id="pc-l">How many per container?</span><input name="pc" type="number" min="1" step="1" value="${m.perC || ""}"></label></div>
         <div><h3>Recipe for 1 <span class="ctn">${esc(m.container || "cooler")}</span></h3><p class="hint">Ingredients used to cook one container. These pre-fill the kitchen's cooking form. Amounts are in each item's kitchen unit (paint, cup, piece…).</p></div>
-        <div class="lines" id="rls">${(m.recipe || []).map((r) => recLine(r.inv, r.qty)).join("") || recLine()}</div><div><button type="button" class="btn ghost sm" id="rl-a">+ Add ingredient</button></div>
+        <div class="lines" id="rls">${(m.recipe || []).map((r) => recLine(inv(r.inv)?.id || r.inv, r.qty)).join("") || recLine()}</div><div><button type="button" class="btn ghost sm" id="rl-a">+ Add ingredient</button></div>
         <div class="note" id="mx"></div></div>
-      <div id="k-s" class="grid2"><label>Store item<select name="si">${'<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name, i.id === m.invId)).join("")}</select></label><label><span id="up-l">How many used per sale?</span><input name="up" type="number" min="0.01" step="any" value="${m.usePer || 1}"></label></div>
+      <div id="k-s" class="grid2"><label>Store item<select name="si">${'<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name, i.id === inv(m.invId)?.id)).join("")}</select></label><label><span id="up-l">How many used per sale?</span><input name="up" type="number" min="0.01" step="any" value="${m.usePer || 1}"></label></div>
       <label style="display:flex;gap:.6rem;font-weight:400"><input type="checkbox" name="a"${m.active !== false ? " checked" : ""}> On sale (untick to hide from the Sales screen)</label>`,
     onOpen: (f) => {
       const up = () => {
