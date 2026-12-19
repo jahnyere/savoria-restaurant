@@ -24,7 +24,8 @@
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
-body{font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+body{font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg);font-feature-settings:"cv11","ss01"}
+td.n,th.n,.kpi b,.total b,.sum,.food .fp,.cnt b{font-variant-numeric:tabular-nums}
 h1{font-size:1.6rem;font-weight:700;letter-spacing:-.01em}
 h2{font-size:1.2rem;font-weight:600}
 h3{font-size:1rem;font-weight:600}
@@ -83,8 +84,11 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;flex:none;margin:0;acce
 .shell{display:grid;grid-template-columns:264px 1fr;min-height:100vh}
 .side{background:var(--nav);color:var(--navtext);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto;padding:1.25rem .9rem;padding-top:max(1.25rem,env(safe-area-inset-top))}
 .side .logo{padding:0 .6rem .9rem;border-bottom:1px solid rgba(255,255,255,.12);margin-bottom:.8rem}
-.side nav{display:grid;gap:.15rem}
-.side nav a{display:flex;align-items:center;min-height:44px;padding:.55rem .8rem;border-radius:10px;color:#fff;text-decoration:none;font-weight:500;border-left:4px solid transparent}
+.side nav{display:grid;gap:.1rem}
+.side nav .grp{display:block;font-size:.72rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--navmute);opacity:.75;padding:.9rem .8rem .3rem}
+.side nav .grp:first-child{padding-top:.2rem}
+.side nav a{display:flex;align-items:center;gap:.7rem;min-height:42px;padding:.5rem .8rem;border-radius:10px;color:#fff;text-decoration:none;font-weight:500;border-left:4px solid transparent}
+.ic{width:19px;height:19px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
 .side nav a:hover{background:rgba(255,255,255,.08)}
 .side nav a.on{background:var(--nav2);border-left-color:var(--gold);font-weight:700}
 .side .me{margin-top:auto;padding:1rem .6rem 0;border-top:1px solid rgba(255,255,255,.12);display:grid;gap:.35rem;font-size:.9rem;color:var(--navmute);word-break:break-word}
@@ -220,6 +224,47 @@ table.fin tr.tot td{border-top:2px solid var(--ink);font-weight:600}
 table.fin tr.sub td{font-weight:600;color:var(--mute)}
 table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
 
+/* Till bar on the Sales screen */
+.tillbar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;padding:.75rem 1rem;border-radius:12px;background:var(--warnbg);border:1px solid #FDE68A;color:var(--warn)}
+.tillbar.open{background:var(--okbg);border-color:#A7F3D0;color:var(--ok)}
+.tillbar .sp{flex:1}
+/* Kitchen flow guide */
+.flow{list-style:none;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.6rem;counter-reset:none}
+.flow li{display:flex;gap:.6rem;align-items:flex-start;background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:.8rem;font-size:.9rem;color:var(--mute);position:relative}
+.flow li b{flex:none;width:28px;height:28px;border-radius:50%;background:var(--nav);color:#fff;display:grid;place-items:center;font-size:.9rem}
+.flow li strong{display:block;color:var(--ink);font-size:.95rem}
+.flow li:not(:last-child)::after{content:"→";position:absolute;right:-.55rem;top:50%;transform:translateY(-50%);color:var(--pri);font-weight:700;background:#fff;line-height:1}
+/* Roles and permissions grid */
+.mxw{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+.mx{border-collapse:separate;border-spacing:0;min-width:900px}
+.mx th,.mx td{border-bottom:1px solid var(--line);text-align:center;padding:.55rem .4rem}
+.mx thead th{font-size:.8rem;text-transform:none;letter-spacing:0;color:var(--ink);background:var(--soft);vertical-align:bottom;white-space:normal;min-width:74px;cursor:help}
+.mx .rc{text-align:left;position:sticky;left:0;background:#fff;z-index:1;min-width:170px;border-right:1px solid var(--line);font-size:.95rem;color:var(--ink);text-transform:none;letter-spacing:0}
+.mx thead .rc{background:var(--soft);cursor:default}
+.mx .rc small{display:block;font-weight:400;color:var(--mute);font-size:.8rem}
+.mx tr.lock td,.mx tr.lock .rc{background:#F8FAFC}
+.mx tbody tr:hover td,.mx tbody tr:hover .rc{background:#F1F5FF}
+.mx input{width:22px;height:22px}
+.legend{margin-top:1rem}.legend summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;align-items:center}
+.legend dl{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem;margin-top:.6rem;font-size:.92rem}.legend dt{font-weight:600}.legend dd{color:var(--mute)}
+.stt select{max-width:220px}
+/* Receipt copy, signature, timelines */
+.copy{text-align:center;font-weight:700;border:2px dashed var(--bad);color:var(--bad);border-radius:8px;padding:.3rem}
+.sigbox{border:1px dashed #CBD5E1;border-radius:10px;padding:.8rem;width:max-content;max-width:100%;background:#fff}.sigbox img{max-height:80px;display:block}
+.tl{list-style:none;display:grid;gap:0;border-left:3px solid var(--line);margin-left:.4rem}
+.tl li{position:relative;padding:0 0 1rem 1rem;display:grid}.tl li::before{content:"";position:absolute;left:-8px;top:4px;width:13px;height:13px;border-radius:50%;background:var(--pri);border:2px solid #fff}
+.tl li span{color:var(--mute);font-size:.93rem}
+/* Camera */
+.stage{position:relative;background:#0B1220;border-radius:12px;overflow:hidden;min-height:240px;display:grid;place-items:center;margin-top:1rem}
+.stage video,.stage canvas{width:100%;height:auto;display:block}.stage canvas{position:absolute;inset:0;height:100%}
+.stage:not(.on) video,.stage:not(.on) canvas{display:none}
+.stage p{color:#CBD5E1;padding:2rem;text-align:center}
+.counts{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1rem}
+.cnt{border:1px solid var(--line);border-radius:12px;padding:.6rem .9rem;display:grid;min-width:110px}.cnt b{font-size:1.8rem;line-height:1.1}.cnt span{color:var(--mute);font-size:.9rem}
+.tog{display:flex;align-items:center;gap:.5rem;font-weight:600;min-height:44px}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.8rem}
+.ph-i{display:grid;gap:.3rem;text-decoration:none;color:var(--ink)}.ph-i img{width:100%;border-radius:10px;border:1px solid var(--line)}.ph-i small{color:var(--mute)}
+
 /* Staff boxes */
 .staff{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 .sbox{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem;display:grid;gap:.8rem;background:#fff}
@@ -268,11 +313,14 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
   .foods{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:.6rem}
   .ln,.ln.ln5,.ln.ln6{grid-template-columns:1fr 1fr 44px}.ln>:first-child{grid-column:1/-1}.ln .av{grid-column:1/-1;padding:0}
   .lowbar{margin:.8rem 1rem 0}
+  .flow{grid-template-columns:1fr}.flow li:not(:last-child)::after{content:"↓";right:auto;left:1.2rem;top:auto;bottom:-.75rem;transform:none}
   .locs{grid-template-columns:1fr}
   dialog{width:calc(100vw - .75rem);max-height:95vh}
   .mf .btn{flex:1}
 }
 @media(max-width:380px){.kpis{grid-template-columns:1fr}}
+.page>*,.cols>*,.kpis>*,.pos>*{min-width:0}
+@media(max-width:899px){.ph .btn{white-space:normal;text-align:center}.ph>input,.ph>select{flex:1 1 100%;max-width:none!important}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 /* Printing */
@@ -386,6 +434,7 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
     <main>
       <section class="page" id="p-dashboard" hidden></section>
       <section class="page" id="p-sales" hidden>
+        <div class="tillbar" id="tillbar"></div>
         <div class="pos">
           <div style="display:grid;gap:1rem">
             <input type="search" id="q" placeholder="Search food or drink, e.g. jollof, meat pie, Coke" aria-label="Search menu" autocomplete="off">
@@ -402,7 +451,9 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
       <section class="page" id="p-purchases" hidden></section>
       <section class="page" id="p-expenses" hidden></section>
       <section class="page" id="p-receivables" hidden></section>
+      <section class="page" id="p-debts" hidden></section>
       <section class="page" id="p-reports" hidden></section>
+      <section class="page" id="p-camera" hidden></section>
       <section class="page" id="p-admin" hidden></section>
     </main>
   </div>

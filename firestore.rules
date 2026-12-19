@@ -40,14 +40,14 @@ service cloud.firestore {
       allow read: if active();
       allow create, delete: if can('prices');
       allow update: if can('prices')
-        || (only(['posQty', 'kitchenQty']) && (can('sales') || can('kitchen') || can('void') || can('inventory')));
+        || (only(['posQty', 'kitchenQty']) && (can('sales') || can('kitchen') || can('counter') || can('writeoff') || can('void') || can('inventory')));
     }
 
     match /inventory/{id} {
       allow read: if active();
       allow create: if can('inventory') || can('purchases');
       allow update: if can('inventory')
-        || (only(['qty', 'cost', 'cold']) && (can('purchases') || can('kitchen') || can('sales') || can('void')));
+        || (only(['qty', 'cost', 'cold']) && (can('purchases') || can('kitchen') || can('sales') || can('void') || can('moves')));
       allow delete: if false;
     }
 
@@ -66,8 +66,8 @@ service cloud.firestore {
     }
 
     match /production/{id}  { allow read: if active(); allow create: if can('kitchen') && stamped(); allow update, delete: if false; }
-    match /transfers/{id}   { allow read: if active(); allow create: if can('kitchen') && stamped(); allow update, delete: if false; }
-    match /writeoffs/{id}   { allow read: if active(); allow create: if (can('kitchen') || can('inventory')) && stamped(); allow update, delete: if false; }
+    match /transfers/{id}   { allow read: if active(); allow create: if can('counter') && stamped(); allow update, delete: if false; }
+    match /writeoffs/{id}   { allow read: if active(); allow create: if (can('writeoff') || can('counter') || can('inventory')) && stamped(); allow update, delete: if false; }
     match /purchases/{id}   {
       allow read: if active();
       allow create: if can('purchases') && stamped() && request.resource.data.status in ['received', 'pending'];
@@ -77,7 +77,29 @@ service cloud.firestore {
         && request.resource.data.receivedBy == request.auth.uid && request.resource.data.receivedAt == request.time;
       allow delete: if false;
     }
-    match /moves/{id}       { allow read: if active(); allow create: if (can('inventory') || can('kitchen')) && stamped(); allow update, delete: if false; }
+    match /moves/{id}       { allow read: if active(); allow create: if (can('inventory') || can('moves')) && stamped(); allow update, delete: if false; }
+
+    // Debts: "in" = owed to us, "out" = we owe. Balances can only go down; nothing is ever deleted.
+    match /debts/{id} {
+      allow read: if active();
+      allow create: if (can('purchases') || can('expenses') || can('debts')) && stamped() && request.resource.data.type in ['in', 'out']
+        && request.resource.data.status == 'open' && request.resource.data.paid == 0 && request.resource.data.balance == request.resource.data.amount && request.resource.data.amount > 0;
+      allow update: if (can('debts') || can('purchases')) && resource.data.status == 'open' && only(['paid', 'balance', 'status', 'items'])
+        && request.resource.data.balance >= 0 && request.resource.data.balance <= resource.data.balance;
+      allow delete: if false;
+    }
+    match /debtpays/{id} { allow read: if active(); allow create: if (can('debts') || can('purchases')) && stamped() && request.resource.data.amount > 0; allow update, delete: if false; }
+
+    // Tills: a cashier opens one with starting cash and closes it by counting. Closed tills cannot be changed.
+    match /tills/{id} {
+      allow read: if active();
+      allow create: if can('sales') && stamped() && request.resource.data.status == 'open';
+      allow update: if resource.data.status == 'open' && request.resource.data.status == 'closed'
+        && (resource.data.by == request.auth.uid || isOwner() || can('reports'))
+        && only(['status', 'closedBy', 'closedByName', 'closedAt', 'counted', 'expected', 'variance', 'sales', 'total', 'note'])
+        && request.resource.data.closedBy == request.auth.uid && request.resource.data.closedAt == request.time;
+      allow delete: if false;
+    }
     match /expenses/{id}    { allow read: if active(); allow create: if can('expenses') && stamped(); allow update, delete: if false; }
     match /adjustments/{id} { allow read: if active(); allow create: if can('inventory') && stamped(); allow update, delete: if false; }
     match /logs/{id}        { allow read: if isOwner(); allow create: if active() && stamped(); allow update, delete: if false; }
