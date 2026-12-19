@@ -52,6 +52,9 @@ input[type=checkbox]{width:20px;height:20px;min-height:0;flex:none;margin:0;acce
 .grid2{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
 .sp{flex:1}
+.pw{position:relative;display:block;margin-top:-.65rem}.pw input{padding-right:3.2rem}
+.eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:44px;height:40px;display:grid;place-items:center;background:none;border:0;border-radius:8px;color:var(--mute);cursor:pointer}
+.eye:hover{color:var(--ink);background:var(--soft)}
 .err{color:var(--bad);font-size:.95rem;min-height:1.2rem}
 .okmsg{color:var(--ok)}
 
@@ -274,7 +277,7 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
     <form id="v-login" hidden novalidate>
       <h2>Sign in</h2>
       <label>Email<input id="li-em" type="email" autocomplete="username" required></label>
-      <label>Password<input id="li-pw" type="password" autocomplete="current-password" required></label>
+      <label for="li-pw">Password</label><span class="pw"><input id="li-pw" type="password" autocomplete="current-password" required><button type="button" class="eye" data-eye="li-pw" aria-label="Show password" aria-pressed="false"></button></span>
       <p class="err" id="li-m" role="alert"></p>
       <button class="btn block">Sign in</button>
       <button type="button" class="lnk" id="li-forgot">Forgot password?</button>
@@ -287,7 +290,7 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
       <p class="mute" id="j-s">Create your login. The owner must approve you before you can use the system.</p>
       <label>Full name<input id="j-nm" autocomplete="name" maxlength="60" required></label>
       <label>Email<input id="j-em" type="email" autocomplete="username" required></label>
-      <label>Password (at least 8 characters)<input id="j-pw" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label for="j-pw">Password (at least 8 characters)</label><span class="pw"><input id="j-pw" type="password" autocomplete="new-password" minlength="8" required><button type="button" class="eye" data-eye="j-pw" aria-label="Show password" aria-pressed="false"></button></span>
       <p class="err" id="j-m" role="alert"></p>
       <button class="btn block" id="j-go">Create login</button>
       <button type="button" class="lnk" id="go-login">Back to sign in</button>

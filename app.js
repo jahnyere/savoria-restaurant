@@ -214,7 +214,7 @@ function openJoin(owner) {
   $("#j-m").textContent = ""; view("v-join"); $("#j-nm").focus();
 }
 $("#v-login").onsubmit = async (e) => {
-  e.preventDefault(); const m = $("#li-m"); m.textContent = "";
+  e.preventDefault(); hidePw(); const m = $("#li-m"); m.textContent = "";
   const em = $("#li-em").value.trim(), pw = $("#li-pw").value;
   if (!em || !pw) return (m.textContent = "Enter your email and password.");
   const b = e.submitter; b.disabled = true;
@@ -232,7 +232,7 @@ $("#li-forgot").onclick = async () => {
   m.innerHTML = '<span class="okmsg">If that email has an account, a reset link is on its way. Check spam too.</span>';
 };
 $("#v-join").onsubmit = async (e) => {
-  e.preventDefault(); const m = $("#j-m"); m.textContent = "";
+  e.preventDefault(); hidePw(); const m = $("#j-m"); m.textContent = "";
   const nm = $("#j-nm").value.trim(), em = $("#j-em").value.trim(), pw = $("#j-pw").value;
   if (!nm || !em) return (m.textContent = "Enter your full name and email.");
   if (pw.length < 8) return (m.textContent = "Use a password of at least 8 characters.");
@@ -247,6 +247,17 @@ $("#v-join").onsubmit = async (e) => {
   b.disabled = false;
 };
 $$("[data-signout]").forEach((b) => (b.onclick = () => signOut(auth)));
+const EYE_OPEN = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_SHUT = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.9 10.9 0 0 1 12 20C5 20 1 12 1 12a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg>';
+$$("[data-eye]").forEach((b) => {
+  b.innerHTML = EYE_OPEN;
+  b.onclick = () => {
+    const i = document.getElementById(b.dataset.eye), show = i.type === "password";
+    i.type = show ? "text" : "password"; b.innerHTML = show ? EYE_SHUT : EYE_OPEN;
+    b.setAttribute("aria-pressed", String(show)); b.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  };
+});
+const hidePw = () => $$("[data-eye]").forEach((b) => { const i = document.getElementById(b.dataset.eye); if (i.type === "text") b.click(); });
 
 $("#v-setup").onsubmit = async (e) => {
   e.preventDefault(); const m = $("#s-m"); m.textContent = "";
