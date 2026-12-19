@@ -170,7 +170,7 @@ tr.void td:last-child,tr.void td .b{text-decoration:none}
 
 /* Payment */
 .methods{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
-.methods label{display:block;cursor:pointer}
+.methods label{display:block;cursor:pointer;position:relative}
 .methods input{position:absolute;opacity:0;width:1px;height:1px}
 .methods span{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;border:1.5px solid #CBD5E1;border-radius:10px;font-weight:600;padding:.3rem .5rem}
 .methods input:checked+span{border-color:var(--pri);background:#EFF6FF;color:var(--prid)}
@@ -180,7 +180,7 @@ tr.void td:last-child,tr.void td .b{text-decoration:none}
 .sum .big{font-size:1.2rem;font-weight:700}
 
 /* Dialogs */
-dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 1.5rem));max-height:92vh;color:var(--ink);box-shadow:0 25px 60px -15px rgba(11,31,63,.45)}
+dialog{margin:auto;border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 1.5rem));max-height:92vh;color:var(--ink);box-shadow:0 25px 60px -15px rgba(11,31,63,.45)}
 dialog.wide{width:min(860px,calc(100vw - 1.5rem))}
 dialog::backdrop{background:rgba(11,31,63,.55)}
 dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
@@ -188,7 +188,8 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
 .mh h2{font-size:1.25rem}
 .x{font:inherit;font-size:1.6rem;line-height:1;width:44px;height:44px;border:0;background:none;cursor:pointer;border-radius:10px;color:var(--mute)}
 .x:hover{background:var(--soft)}
-.mb{padding:1.2rem 1.4rem;overflow-y:auto;display:grid;gap:1rem}
+.mb{padding:1.2rem 1.4rem;overflow-y:auto;display:grid;gap:1rem;min-height:0;flex:1 1 auto;align-content:start}
+dialog{overflow:hidden}
 .mf{display:flex;gap:.6rem;justify-content:flex-end;padding:1rem 1.4rem;border-top:1px solid var(--line);flex-wrap:wrap}
 .mf .err{margin-right:auto;align-self:center}
 .lines{display:grid;gap:.6rem}
@@ -269,6 +270,12 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
 .steps{display:grid;gap:.5rem;padding-left:1.2rem}.steps li.done{color:var(--ok)}.steps li.done b::after{content:" ✓"}
 .food .promo{font-size:.78rem;color:var(--bad);font-weight:600}.food .promo s{color:var(--mute);font-weight:400}
 .promo-t{color:var(--bad);font-weight:600}
+.sup{border:1.5px solid var(--line);border-left:5px solid var(--pri);border-radius:12px;padding:1rem;display:grid;gap:.9rem;background:#FCFDFF}
+#sups{display:grid;gap:1rem}
+.sugg{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.5rem}
+.sugg label{display:flex;gap:.6rem;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;font-weight:400;cursor:pointer}
+.sugg label span{display:grid}.sugg small{color:var(--mute)}
+tr.same td{border-top:0}
 /* Staff boxes */
 .staff{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 .sbox{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem;display:grid;gap:.8rem;background:#fff}
@@ -468,6 +475,7 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
 </div>
 
 <dialog id="dlg"></dialog>
+<dialog id="dlg2"></dialog>
 <dialog id="d-rcpt"><div class="dw">
   <div class="mh"><h2>Receipt</h2><button type="button" class="x" data-x aria-label="Close">×</button></div>
   <div class="mb"><div class="rc" id="rc"></div></div>

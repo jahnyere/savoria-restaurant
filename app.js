@@ -1094,12 +1094,12 @@ SHELL.inventory = () => {
   const mv = can("inventory") || can("moves");
   $("#p-inventory").innerHTML = `<div class="ph"><input type="search" id="i-q" placeholder="Search items, e.g. rice, onions, Maggi, Heineken" style="max-width:380px" aria-label="Search inventory">
     <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All items</option><option value="low">Low or finished</option><option value="cold">In fridge or freezer</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
-    <span class="sp"></span>${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn" id="i-add">+ Add item</button>' : ""}</div>
+    <span class="sp"></span>${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
     <div class="kpis" id="i-k"></div>
     <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Anything moved to the fridge or freezer is taken off the store figure, so the total never changes when stock is moved.</p><div class="tw" id="i-l"></div></div>
     <div class="card"><h2>Stock movements</h2><p class="mute" id="i-mt" style="margin:-.5rem 0 1rem"></p><div class="tw" id="i-m"></div></div>`;
   $("#i-q").oninput = RENDER.inventory; $("#i-f").onchange = RENDER.inventory;
-  $("#i-add") && ($("#i-add").onclick = () => invDlg());
+  $("#i-add") && ($("#i-add").onclick = () => invDlg()); $("#i-sg") && ($("#i-sg").onclick = suggestDlg);
   $("#i-mv") && ($("#i-mv").onclick = () => moveStockDlg());
   $("#i-l").onclick = (e) => { const t = e.target.closest("button"); if (!t) return; const i = inv(t.dataset.id); if (t.dataset.a === "e") invDlg(i); if (t.dataset.a === "c") adjDlg(i); if (t.dataset.a === "m") moveStockDlg(i); if (t.dataset.a === "h") stockCard(i); };
 };
@@ -1265,26 +1265,29 @@ const outPayBox = (credit = true) => `<div class="grid2"><label>Paid by<select n
   <label data-one>Amount paid now (₦)<input name="p0" type="number" min="0" step="1"></label></div>
   <div class="grid2" data-op2 hidden><label><span class="a1"></span> amount (₦)<input name="p1" type="number" min="0" step="1"></label><label><span class="a2"></span> amount (₦)<input name="p2" type="number" min="0" step="1"></label></div>
   <div class="note warn" data-owe hidden></div>`;
+const fld = (el) => new Proxy({}, { get: (_, n) => el.querySelector(`[name="${String(n)}"]`) });
 function outPayWire(f, totalFn) {
+  const F = fld(f);
   let touched = false;
   const up = (e) => {
-    const m = OUTPAY.find((x) => x[0] === f.pm.value), none = f.pm.value === "none", two = !none && m[2].length === 2, T = Math.round(totalFn());
+    const m = OUTPAY.find((x) => x[0] === F.pm.value), none = F.pm.value === "none", two = !none && m[2].length === 2, T = Math.round(totalFn());
     $("[data-op2]", f).hidden = !two; $("[data-one]", f).hidden = two || none;
     if (two) { $(".a1", f).textContent = PLAB[m[2][0]]; $(".a2", f).textContent = PLAB[m[2][1]]; }
-    if (!two && !none && !touched) f.p0.value = T || "";
-    if (e?.target === f.pm && two) f.p1.focus();
-    const paid = none ? 0 : two ? Math.round(num(f.p1.value)) + Math.round(num(f.p2.value)) : Math.round(num(f.p0.value)), owe = T - paid;
+    if (!two && !none && !touched) F.p0.value = T || "";
+    if (e?.target === F.pm && two) F.p1.focus();
+    const paid = none ? 0 : two ? Math.round(num(F.p1.value)) + Math.round(num(F.p2.value)) : Math.round(num(F.p0.value)), owe = T - paid;
     const w = $("[data-owe]", f); w.hidden = !(owe > 0) && !(owe < 0);
     w.textContent = owe > 0 ? `${money(owe)} not paid yet. It will be recorded under Debts → We owe.` : owe < 0 ? `You have entered ${money(-owe)} more than the total.` : "";
   };
-  f.pm.addEventListener("change", up); f.p0.addEventListener("input", () => { touched = true; up(); });
-  f.p1.addEventListener("input", () => { f.p2.value = Math.max(0, Math.round(totalFn()) - Math.round(num(f.p1.value))) || ""; up(); }); f.p2.addEventListener("input", up);
+  F.pm.addEventListener("change", up); F.p0.addEventListener("input", () => { touched = true; up(); });
+  F.p1.addEventListener("input", () => { F.p2.value = Math.max(0, Math.round(totalFn()) - Math.round(num(F.p1.value))) || ""; up(); }); F.p2.addEventListener("input", up);
   f._payUp = up; up();
 }
 function outPayRead(f, total) {
-  const none = f.pm.value === "none", m = none ? ["none", "Credit", []] : OUTPAY.find((x) => x[0] === f.pm.value), pay = { cash: 0, pos: 0, transfer: 0 };
-  if (m[2].length === 1) pay[m[2][0]] = Math.round(num(f.p0.value));
-  else if (m[2].length === 2) { pay[m[2][0]] = Math.round(num(f.p1.value)); pay[m[2][1]] = Math.round(num(f.p2.value)); }
+  const F = fld(f);
+  const none = F.pm.value === "none", m = none ? ["none", "Credit", []] : OUTPAY.find((x) => x[0] === F.pm.value), pay = { cash: 0, pos: 0, transfer: 0 };
+  if (m[2].length === 1) pay[m[2][0]] = Math.round(num(F.p0.value));
+  else if (m[2].length === 2) { pay[m[2][0]] = Math.round(num(F.p1.value)); pay[m[2][1]] = Math.round(num(F.p2.value)); }
   const paid = pay.cash + pay.pos + pay.transfer;
   if (paid > total) fail(`You entered ${money(paid)} paid, which is more than the total of ${money(total)}.`);
   return { method: paid ? m[1] : "Credit", pay, paid, owe: total - paid };
@@ -1313,15 +1316,18 @@ RENDER.purchases = () => {
     return [d ? (d.status === "open" ? `<span class="b warn">Supplier owes ${money(d.balance)}</span>` : '<span class="b ok">Delivered</span>') : '<span class="b ok">Received</span>',
       o ? (o.status === "open" ? `<span class="b bad">We owe ${money(o.balance)}</span>` : '<span class="b ok">Paid off</span>') : ""].filter(Boolean).join("<br>"); };
   $("#pu-l").innerHTML = S.pur.length ? `<table><thead><tr><th>Time</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th>Paid now</th><th>Status</th><th>Recorded by</th></tr></thead><tbody>
-    ${S.pur.map((p) => `<tr><td>${fShort(p.at)}</td><td><b>${esc(p.supplier || "")}</b></td><td>${esc(purItems(p))}${p.note ? `<br><small>${esc(p.note)}</small>` : ""}</td>
+    ${S.pur.map((p, j) => `<tr${p.trip && S.pur[j - 1]?.trip === p.trip ? ' class="same"' : ""}><td>${p.trip && S.pur[j - 1]?.trip === p.trip ? '<small class="mute">Same trip</small>' : fShort(p.at)}</td><td><b>${esc(p.supplier || "")}</b>${p.phone ? `<br><a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ""}</td><td>${esc(purItems(p))}${p.note ? `<br><small>${esc(p.note)}</small>` : ""}</td>
     <td class="n">${money(p.total)}</td><td>${payOutText(p) || "Nothing"}</td><td>${st(p)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No purchases recorded in this period.");
 };
-const purLine = () => `<div class="ln ln6"><label>Item<select name="pi">${'<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name)).join("")}</select></label>
+const itemOpts = (sel = "") => '<option value="">Choose item</option><option value="__new">+ Add a new item…</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name, i.id === sel)).join("");
+const purLine = () => `<div class="ln ln6"><label>Item<select name="pi">${itemOpts()}</select></label>
   <label>Quantity<input name="pq" type="number" min="0" step="any"></label><label>Unit<select name="pu"></select></label>
   <label>Cost per unit (₦)<input name="pc" type="number" min="0" step="1"></label><label>Put in<select name="pt">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label><button type="button" class="rm" aria-label="Remove line">✕</button></div>`;
-const lineItems = (f) => $$("#pls .ln", f).map((l) => { const i = inv(l.querySelector("[name=pi]").value); if (!i) return null; const q = num(l.querySelector("[name=pq]").value); if (!(q > 0)) return null;
+const lineItems = (el) => $$(".ln", el).map((l) => { const i = inv(l.querySelector("[name=pi]").value); if (!i) return null; const q = num(l.querySelector("[name=pq]").value); if (!(q > 0)) return null;
   const [u, m] = unitsOf(i)[+l.querySelector("[name=pu]").value || 0], c = Math.round(num(l.querySelector("[name=pc]").value));
   return { id: i.id, name: i.name, qty: r2(q), unit: u, mult: m, cost: c, total: Math.round(q * c), to: l.querySelector("[name=pt]").value }; }).filter(Boolean);
+// Suppliers used before, with their latest phone number
+const suppliers = () => { const m = {}; [...(S.raw.pur || []), ...(S.raw.debts || [])].sort((a, b) => a.at - b.at).forEach((x) => { const n = (x.supplier || x.party || "").trim(); if (n) m[n] = x.phone || m[n] || ""; }); return m; };
 // Put received goods into Inventory (and update the item's latest cost)
 function stockIn(bt, items, qtys) {
   items.forEach((x, k) => {
@@ -1333,45 +1339,127 @@ function stockIn(bt, items, qtys) {
 }
 // A debt: type "in" = owed to us, "out" = we owe
 const newDebt = (bt, d) => { const ref = doc(col("debts")); bt.set(ref, { phone: "", desc: "", items: [], refId: "", src: "manual", ...d, paid: 0, balance: d.amount, status: "open", ...stamp0() }); return ref; };
+// A purchase is one market trip: one section per supplier, each with its own items, payment and delivery
+const supBlock = (k) => `<section class="sup" data-k="${k}"><div class="ph"><h3 class="sp">Supplier ${k + 1}</h3>${k ? '<button type="button" class="btn danger sm" data-rmsup>Remove this supplier</button>' : ""}</div>
+  <div class="grid2"><label>Supplier name<input name="s" maxlength="80" list="supl" placeholder="e.g. Mama Nkechi, Mile 3 market" autocomplete="off"></label><label>Supplier phone<input name="ph" type="tel" maxlength="20"></label></div>
+  <div class="lines">${purLine()}</div><div><button type="button" class="btn ghost sm" data-addln>+ Add another item from this supplier</button></div>
+  <div class="sum"><div class="big"><span>This supplier's total</span><span data-sub>₦0</span></div></div>
+  ${outPayBox()}
+  <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.4rem">Have this supplier's goods arrived?</legend>
+    <div class="methods"><label><input type="radio" name="dv${k}" value="yes" checked><span>Yes, received now</span></label><label><input type="radio" name="dv${k}" value="no"><span>Paid, waiting for delivery</span></label></div></fieldset></section>`;
 function purDlg() {
   if (!needBr()) return;
-  if (!S.inv.length) return toast("Add inventory items first.", true);
+  const SUP = suppliers();
   modal({
     title: "New purchase", submit: "Save purchase", wide: true,
-    body: `<div class="grid2"><label>Supplier<input name="s" maxlength="80" required placeholder="e.g. Mama Nkechi, Mile 3 market"></label><label>Supplier phone <span class="hint">(for debts)</span><input name="ph" type="tel" maxlength="20"></label></div>
-      <div class="lines" id="pls">${purLine()}</div><div><button type="button" class="btn ghost sm" id="pl-a">+ Add another item</button></div>
-      <p class="hint">Buy in any unit the item has: bags or paints, crates or bottles. The system converts for you. Fish and drinks can go straight into the freezer or fridge.</p>
-      <div class="sum"><div class="big"><span>Total</span><span id="pl-t">₦0</span></div></div>
-      ${outPayBox()}
-      <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.4rem">Have the goods arrived?</legend>
-        <div class="methods"><label><input type="radio" name="dv" value="yes" checked><span>Yes, received now</span></label><label><input type="radio" name="dv" value="no"><span>Paid, waiting for delivery</span></label></div></fieldset>
+    body: `<datalist id="supl">${Object.keys(SUP).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <p class="hint">Add one section per supplier. Put everything bought from the same place in the same section. Buy in any unit an item has (bags or paints, crates or bottles); the system converts. Missing item? Choose “+ Add a new item…” in the list.</p>
+      <div id="sups">${supBlock(0)}</div><div><button type="button" class="btn ghost" id="sup-a">+ Add another supplier</button></div>
+      <div class="sum"><div class="big"><span>Total for this trip</span><span id="pl-t">₦0</span></div><div class="mute" id="pl-n"></div></div>
       <label>Note <span class="hint">(optional)</span><input name="n" maxlength="120"></label>`,
     onOpen: (f) => {
-      const tot = () => sum(lineItems(f), (x) => x.total);
+      let k = 1;
+      const wire = (sec) => { outPayWire(sec, () => sum(lineItems(sec), (x) => x.total)); };
       const up = (e) => {
-        $$("#pls .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value), us = l.querySelector("[name=pu]"), c = l.querySelector("[name=pc]");
+        const t = e?.target;
+        if (t?.name === "pi" && t.value === "__new") { t.value = ""; quickItem((id) => { $$("select[name=pi]", f).forEach((x) => { const v = x === t ? id : x.value; x.innerHTML = itemOpts(v); }); up({ target: t }); }); return; }
+        if (t?.name === "s") { const ph = t.closest(".sup").querySelector("[name=ph]"); if (!ph.value && SUP[t.value.trim()]) ph.value = SUP[t.value.trim()]; }
+        $$(".sup .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value), us = l.querySelector("[name=pu]"), c = l.querySelector("[name=pc]");
           if (i && l.dataset.item !== i.id) { us.innerHTML = unitsOf(i).map(([u], j) => opt(j, pl(u, 2))).join(""); l.dataset.item = i.id; c.value = i.cost || ""; l.querySelector("[name=pt]").value = "store"; l.dataset.u = "0"; }
-          if (i && e?.target === us) { const [, m0] = unitsOf(i)[+l.dataset.u || 0], [, m1] = unitsOf(i)[+us.value]; if (num(c.value)) c.value = Math.round(num(c.value) * m1 / m0); l.dataset.u = us.value; }
-          if (!i) us.innerHTML = ""; });
-        $("#pl-t").textContent = money(tot()); f._payUp?.();
+          if (i && t === us) { const [, m0] = unitsOf(i)[+l.dataset.u || 0], [, m1] = unitsOf(i)[+us.value]; if (num(c.value)) c.value = Math.round(num(c.value) * m1 / m0); l.dataset.u = us.value; }
+          if (!i) { us.innerHTML = ""; l.dataset.item = ""; } });
+        const secs = $$(".sup", f); secs.forEach((sec) => { sec.querySelector("[data-sub]").textContent = money(sum(lineItems(sec), (x) => x.total)); sec._payUp?.(); });
+        $("#pl-t").textContent = money(sum(secs, (sec) => sum(lineItems(sec), (x) => x.total)));
+        $("#pl-n").textContent = secs.length > 1 ? `${secs.length} suppliers` : "";
       };
-      $("#pl-a").onclick = () => { $("#pls").insertAdjacentHTML("beforeend", purLine()); up(); $$("#pls .ln", f).slice(-1)[0].querySelector("select").focus(); };
-      $("#pls").onclick = (e) => { if (e.target.closest(".rm") && $$("#pls .ln", f).length > 1) { e.target.closest(".ln").remove(); up(); } };
-      $("#pls").addEventListener("change", up); $("#pls").addEventListener("input", up);
-      outPayWire(f, tot); up();
+      $("#sup-a").onclick = () => { $("#sups").insertAdjacentHTML("beforeend", supBlock(k++)); const sec = $$(".sup", f).slice(-1)[0]; wire(sec); up(); sec.querySelector("[name=s]").focus(); };
+      $("#sups").onclick = (e) => {
+        const sec = e.target.closest(".sup"); if (!sec) return;
+        if (e.target.closest("[data-addln]")) { sec.querySelector(".lines").insertAdjacentHTML("beforeend", purLine()); up(); $$(".ln", sec).slice(-1)[0].querySelector("select").focus(); }
+        else if (e.target.closest(".rm") && $$(".ln", sec).length > 1) { e.target.closest(".ln").remove(); up(); }
+        else if (e.target.closest("[data-rmsup]")) { sec.remove(); $$(".sup h3", f).forEach((h, j) => (h.textContent = "Supplier " + (j + 1))); up(); }
+      };
+      $("#sups").addEventListener("change", up); $("#sups").addEventListener("input", up);
+      wire($(".sup", f)); up();
     },
     onSubmit: async (f) => {
-      const sup = f.s.value.trim(); if (!sup) fail("Enter the supplier.");
-      const items = lineItems(f); if (!items.length) fail("Add at least one item with a quantity.");
-      const total = sum(items, (x) => x.total), pay = outPayRead(f, total), got = f.dv.value === "yes", ph = f.ph.value.trim();
-      if (!got && pay.owe > 0) fail("Goods waiting for delivery must be fully paid first. Record unpaid goods only when they have arrived.");
-      if (pay.owe > 0 && !ph && !confirm(`${money(pay.owe)} will be recorded as owed to ${sup} with no phone number. Continue?`)) return false;
-      const bt = writeBatch(db), ref = doc(col("purchases"));
-      bt.set(ref, { supplier: sup, phone: ph, method: pay.method, pay: pay.pay, paid: pay.paid, items, total, note: f.n.value.trim(), status: got ? "received" : "pending", ...stamp0() });
-      if (got) stockIn(bt, items);
-      else newDebt(bt, { type: "in", party: sup, phone: ph, amount: total, desc: "Goods paid for, not delivered", items, src: "purchase", refId: ref.id });
-      if (pay.owe > 0) newDebt(bt, { type: "out", party: sup, phone: ph, amount: pay.owe, desc: "Balance on purchase: " + items.map((x) => x.name).join(", "), src: "purchase", refId: ref.id });
-      await commit(bt); toast(got ? (pay.owe > 0 ? `Saved. ${money(pay.owe)} owed to ${sup} is under Debts.` : "Purchase saved and added to inventory") : "Saved. Press “Goods arrived” when the delivery comes.");
+      const secs = $$(".sup", f).map((sec, j) => ({ sec, j, name: sec.querySelector("[name=s]").value.trim(), ph: sec.querySelector("[name=ph]").value.trim(), items: lineItems(sec) }));
+      const used = secs.filter((x) => x.items.length || x.name);
+      if (!used.length) fail("Add a supplier and at least one item.");
+      used.forEach((x) => { if (!x.name) fail(`Enter the name of supplier ${x.j + 1}.`); if (!x.items.length) fail(`Add at least one item with a quantity for ${x.name}.`); });
+      const plan = used.map((x) => { const total = sum(x.items, (i) => i.total), pay = outPayRead(x.sec, total), got = x.sec.querySelector("input[type=radio]:checked").value === "yes";
+        if (!got && pay.owe > 0) fail(`${x.name}: goods waiting for delivery must be fully paid first.`); return { ...x, total, pay, got }; });
+      const owing = plan.filter((x) => x.pay.owe > 0 && !x.ph);
+      if (owing.length && !confirm(`${owing.map((x) => `${money(x.pay.owe)} owed to ${x.name}`).join(", ")} with no phone number. Continue?`)) return false;
+      const bt = writeBatch(db), trip = doc(col("purchases")).id;
+      plan.forEach((x) => {
+        const ref = doc(col("purchases"));
+        bt.set(ref, { supplier: x.name, phone: x.ph, method: x.pay.method, pay: x.pay.pay, paid: x.pay.paid, items: x.items, total: x.total, note: f.n.value.trim(), trip, status: x.got ? "received" : "pending", ...stamp0() });
+        if (x.got) stockIn(bt, x.items);
+        else newDebt(bt, { type: "in", party: x.name, phone: x.ph, amount: x.total, desc: "Goods paid for, not delivered", items: x.items, src: "purchase", refId: ref.id });
+        if (x.pay.owe > 0) newDebt(bt, { type: "out", party: x.name, phone: x.ph, amount: x.pay.owe, desc: "Balance on purchase: " + x.items.map((i) => i.name).join(", "), src: "purchase", refId: ref.id });
+      });
+      await commit(bt);
+      const owe = plan.filter((x) => x.pay.owe > 0), wait = plan.filter((x) => !x.got);
+      toast(`Saved ${plan.length} supplier${plan.length > 1 ? "s" : ""}.` + (owe.length ? ` Owed: ${owe.map((x) => x.name + " " + money(x.pay.owe)).join(", ")} (in Debts).` : "") + (wait.length ? ` Waiting for delivery: ${wait.map((x) => x.name).join(", ")}.` : ""));
+    }
+  });
+}
+// Quick "add a new item" form that opens on top of another form
+function quickItem(done) {
+  const d = $("#dlg2");
+  d.innerHTML = `<form novalidate><div class="mh"><h2>Add a new item</h2><button type="button" class="x" data-c aria-label="Close">×</button></div><div class="mb">
+    <label>Item name<input name="n" maxlength="60" placeholder="e.g. Groundnut oil"></label>
+    <label>Category<select name="c">${INV_CATS.map((c) => opt(c)).join("")}</select></label>
+    <div class="grid2"><label>Usually bought in${unitSel("u", "bag")}</label><label>Smaller unit used in the kitchen ${unitSel("uu", "", "None (same as bought)")}</label></div>
+    <label data-p hidden>How many <span class="uu"></span> in 1 <span class="ub"></span>?<input name="p" type="number" min="1" step="any" value="1"></label>
+    <p class="hint">You can set the alert level and other details later in Inventory → Edit.</p></div>
+    <div class="mf"><p class="err" role="alert"></p><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn">Add item</button></div></form>`;
+  const f = d.querySelector("form"), er = f.querySelector(".err");
+  const up = (e) => { if (e && (e.target.name === "u" || e.target.name === "uu")) unitOther(f, [e.target.name]);
+    const u = unitVal(f, "u"), uu = unitVal(f, "uu"); $("[data-p]", f).hidden = !uu || uu === u; $(".ub", f).textContent = u || "unit"; $(".uu", f).textContent = pl(uu || "", 2); };
+  f.onchange = up; f.oninput = (e) => { if (e.target.name?.endsWith("_o")) up(); };
+  $$("[data-c]", f).forEach((b) => (b.onclick = () => d.close()));
+  f.onsubmit = async (e) => {
+    e.preventDefault(); er.textContent = "";
+    const name = f.n.value.trim(), u = unitVal(f, "u"); let uu = unitVal(f, "uu"), p = num(f.p.value);
+    if (!name || !u) return (er.textContent = "Enter the item name and the unit it is bought in.");
+    if (S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) return (er.textContent = "This item already exists. Choose it from the list.");
+    if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) return (er.textContent = `Enter how many ${pl(uu, 2)} are in one ${u}.`);
+    const ref = doc(col("inventory")), data = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" };
+    const bt = writeBatch(db); bt.set(ref, data); lg(bt, "Added inventory item", name);
+    try { await commit(bt); } catch (x) { return (er.textContent = x.message); }
+    const row = { id: ref.id, ...data, at: new Date() };
+    if (!S.invAll.some((x) => x.id === ref.id)) { S.invAll.push(row); S.invAll.sort((a, b) => a.name.localeCompare(b.name)); S.inv = S.invAll.filter(inBr); }
+    d.close(); toast(name + " added."); done(ref.id);
+  };
+  d.showModal(); up(); f.n.focus();
+}
+// Common Nigerian kitchen items the owner can add in one go
+const SUGGEST = [
+  ["Groundnut oil", "Oil", "jerrycan (25L)", "litre", 25], ["Dry pepper (ground)", "Spices & seasoning", "paint", "cup", 16], ["Scotch bonnet (ata rodo)", "Vegetables", "basket", "paint", 4],
+  ["Tatashe (red bell pepper)", "Vegetables", "basket", "paint", 4], ["Garlic", "Spices & seasoning", "kg", "kg", 1], ["Ginger", "Spices & seasoning", "kg", "kg", 1],
+  ["Stockfish", "Protein", "piece", "piece", 1], ["Ponmo (cow skin)", "Protein", "piece", "piece", 1], ["Dry fish", "Protein", "piece", "piece", 1],
+  ["Locust beans (iru)", "Spices & seasoning", "paint", "cup", 16], ["Bitter leaf", "Vegetables", "bundle", "bundle", 1], ["Scent leaf (nchanwu)", "Vegetables", "bundle", "bundle", 1],
+  ["Green peas", "Vegetables", "kg", "kg", 1], ["Carrots", "Vegetables", "kg", "kg", 1], ["Sweet corn", "Vegetables", "tin", "tin", 1], ["Eggs", "Protein", "crate", "piece", 30],
+  ["Sugar", "Food stuff", "bag", "cup", 100], ["Butter / margarine", "Food stuff", "carton", "tin", 12], ["Milk (powdered)", "Food stuff", "carton", "sachet", 50],
+  ["Baking powder", "Food stuff", "tin", "tin", 1], ["Yam", "Food stuff", "tuber", "tuber", 1], ["Coconut", "Food stuff", "piece", "piece", 1], ["Palm kernel (for banga)", "Food stuff", "paint", "cup", 16],
+  ["Oha leaves", "Vegetables", "bundle", "bundle", 1], ["Uziza leaves", "Vegetables", "bundle", "bundle", 1], ["Pumpkin seeds (ugbo)", "Food stuff", "paint", "cup", 16],
+  ["Cooking gas", "Gas & others", "cylinder (12.5kg)", "kg", 12.5], ["Charcoal", "Gas & others", "bag", "bag", 1], ["Toothpicks and serviettes", "Packaging", "carton", "pack", 24], ["Nylon bags", "Packaging", "pack", "piece", 100]
+];
+function suggestDlg() {
+  if (!needBr()) return;
+  const have = new Set(S.inv.map((i) => i.name.toLowerCase())), L = SUGGEST.filter(([n]) => !have.has(n.toLowerCase()));
+  if (!L.length) return toast("All the suggested items are already in your list.");
+  modal({
+    title: "Add common kitchen items", submit: "Add ticked items", wide: true,
+    body: `<p class="mute">These are often used in Nigerian kitchens but are not in your list${multiBr() ? " for " + esc(brName(curB())) : ""}. Tick what you use. They start at 0; record a purchase to add stock. Units can be changed later with Edit.</p>
+      <div class="sugg">${L.map(([n, c, u, uu, p], j) => `<label><input type="checkbox" name="g" value="${j}"> <span><b>${esc(n)}</b><small>${esc(c)} · bought in ${esc(pl(u, 2))}${uu !== u ? ` · 1 ${esc(u)} = ${p} ${esc(pl(uu, p))}` : ""}</small></span></label>`).join("")}</div>`,
+    onSubmit: async (f) => {
+      const pick = $$("input[name=g]:checked", f).map((c) => L[+c.value]); if (!pick.length) fail("Tick at least one item.");
+      const bt = writeBatch(db);
+      pick.forEach(([name, cat, unit, useUnit, p]) => bt.set(doc(col("inventory")), { name, cat, unit, useUnit, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" }));
+      lg(bt, "Added inventory items", pick.map((x) => x[0]).join(", ")); await commit(bt); toast(`${pick.length} item${pick.length > 1 ? "s" : ""} added.`);
     }
   });
 }
@@ -1981,7 +2069,7 @@ async function seed() {
     ["spag", "Spaghetti", "Food stuff", "carton", "pack", 20, 1], ["beans", "Beans", "Food stuff", "bag", "paint", 12, 1], ["garri", "Garri", "Food stuff", "bag", "paint", 12, 1],
     ["semo", "Semovita", "Food stuff", "carton", "pack", 10, 1], ["poundo", "Pounded yam flour", "Food stuff", "carton", "pack", 10, 1], ["flour", "Flour", "Food stuff", "bag", "paint", 12, 1],
     ["egusi", "Egusi", "Food stuff", "paint", "cup", 16, 1], ["ogbono", "Ogbono", "Food stuff", "paint", "cup", 16, 1],
-    ["vegoil", "Vegetable oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["palmoil", "Palm oil", "Oil", "jerrycan (25L)", "litre", 25, 1],
+    ["vegoil", "Vegetable oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["palmoil", "Palm oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["gnoil", "Groundnut oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["drypep", "Dry pepper (ground)", "Spices & seasoning", "paint", "cup", 16, 1],
     ["tomato", "Fresh tomatoes", "Vegetables", "basket", "paint", 4, 1], ["pepper", "Fresh pepper", "Vegetables", "basket", "paint", 4, 1], ["onion", "Onions", "Vegetables", "bag", "paint", 12, 1],
     ["okra", "Okra", "Vegetables", "basket", "paint", 4, 1], ["ugwu", "Ugwu (pumpkin leaf)", "Vegetables", "bundle", "bundle", 1, 5], ["plantain", "Plantain", "Vegetables", "bunch", "finger", 15, 2],
     ["tpaste", "Tomato paste", "Spices & seasoning", "carton", "sachet", 50, 1], ["salt", "Salt", "Spices & seasoning", "bag", "cup", 100, 1], ["maggi", "Maggi / seasoning cubes", "Spices & seasoning", "pack", "cube", 100, 2],
