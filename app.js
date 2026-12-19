@@ -465,6 +465,7 @@ function route() {
   if (!p) { $("#p-dashboard").hidden = false; $("#p-dashboard").innerHTML = '<div class="card"><h2>No features assigned yet</h2><p class="mute">The owner has approved you but has not ticked any boxes for your role. Ask them to set your permissions.</p></div>'; return; }
   if (!S.built.has(p)) { SHELL[p]?.(); S.built.add(p); }
   paint(true);
+  if (p === "inventory") applyInvFilter();
 }
 addEventListener("hashchange", route);
 let raf = 0;
@@ -531,8 +532,24 @@ function lowBar(low) {
   b.hidden = !low.length || !seesStock() || S.lowHide;
   if (b.hidden) return;
   b.innerHTML = `<span><b>Low stock:</b> ${low.slice(0, 4).map((i) => esc(lowText(i))).join(" · ")}${low.length > 4 ? ` and ${low.length - 4} more` : ""}. Restock to avoid running out.</span>
-    <a class="btn sm" href="#inventory">View inventory</a><button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
+    <button class="btn sm" type="button" id="lowv">See low items</button><button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
   $("#lowx").onclick = () => { S.lowHide = true; b.hidden = true; };
+  $("#lowv").onclick = showLow;
+}
+// Open Inventory filtered to low or finished items; for staff who cannot open Inventory, show the list in a pop-up
+function showLow() {
+  const canInv = PAGES.find((p) => p[0] === "inventory")[2]();
+  if (!canInv) {
+    const low = S.inv.filter(isLow);
+    return modal({ title: "Low or finished stock", submit: "", body: low.length ? tbl(["Item", "Left", "Alert at"], low.map((i) => [esc(i.name + brTag(i)), `<span class="b ${(+i.qty || 0) <= 0 ? "bad" : "warn"}">${esc((+i.qty || 0) <= 0 ? "Finished" : fq(i, i.qty))}</span>`, lowAt(i) ? esc(fq(i, lowAt(i))) : ""])) + '<p class="hint">Tell the manager or storekeeper so they can restock.</p>' : empty("Nothing is low right now.") });
+  }
+  S.invFilter = "low";
+  if (location.hash !== "#inventory") location.hash = "#inventory"; else applyInvFilter();
+}
+function applyInvFilter() {
+  if (!S.invFilter || !$("#i-f")) return;
+  $("#i-f").value = S.invFilter; $("#i-q").value = ""; S.invFilter = ""; RENDER.inventory();
+  $("#i-l").closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); $("#i-f").focus({ preventScroll: true });
 }
 function voiceBtn() {
   const b = $("#voice"); if (!b) return;
@@ -616,7 +633,8 @@ addEventListener("afterprint", () => document.body.classList.remove("p-rc", "p-r
    DASHBOARD
    ===================================================================== */
 const SHELL = {}, RENDER = {};
-SHELL.dashboard = () => { $("#p-dashboard").innerHTML = '<div id="dash" style="display:grid;gap:1.5rem"></div>'; };
+SHELL.dashboard = () => { $("#p-dashboard").innerHTML = '<div id="dash" style="display:grid;gap:1.5rem"></div>';
+  $("#dash").addEventListener("click", (e) => { if (e.target.closest("[data-low]")) { e.preventDefault(); showLow(); } }); };
 // Side-by-side figures for every branch (shown when "All branches" is selected)
 function brCompare() {
   if (!(S.br === "all" && multiBr())) return "";
@@ -636,7 +654,7 @@ RENDER.dashboard = () => {
   const low = S.inv.filter(isLow), voids = S.orders.filter((o) => o.status === "void");
   const counter = cooked().filter((m) => (m.posQty || 0) > 0 || (m.kitchenQty || 0) > 0);
   const al = [
-    low.length && `<a class="alert" href="#inventory">${low.length} item${low.length > 1 ? "s" : ""} low or finished</a>`,
+    low.length && `<a class="alert" href="#inventory" data-low>${low.length} item${low.length > 1 ? "s" : ""} low or finished</a>`,
     goodsDebts().length && `<a class="alert" href="#purchases">${goodsDebts().length} paid deliver${goodsDebts().length > 1 ? "ies are" : "y is"} still owed by suppliers</a>`,
     S.debts.some((d) => d.status === "open" && d.type === "out") && `<a class="alert" href="#debts">We owe ${money(sum(S.debts.filter((d) => d.status === "open" && d.type === "out"), (d) => d.balance))}</a>`,
     S.debts.some((d) => d.status === "open" && d.type === "in") && `<a class="alert" href="#debts">Owed to us ${money(sum(S.debts.filter((d) => d.status === "open" && d.type === "in"), (d) => d.balance))}</a>`,
