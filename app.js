@@ -92,7 +92,7 @@ const rank = (r) => { const i = roleList().findIndex((x) => x[0] === r); return 
 const METHODS = [["cash", "Cash", ["cash"]], ["pos", "POS", ["pos"]], ["transfer", "Transfer", ["transfer"]], ["cash_pos", "Cash + POS", ["cash", "pos"]],
   ["cash_tr", "Cash + Transfer", ["cash", "transfer"]], ["pos_tr", "POS + Transfer", ["pos", "transfer"]]];
 // Ways to pay suppliers and expenses
-const OUTPAY = [["cash", "Cash", ["cash"]], ["transfer", "Transfer", ["transfer"]], ["pos", "POS", ["pos"]], ["tr_cash", "Transfer + Cash", ["transfer", "cash"]], ["pos_cash", "POS + Cash", ["pos", "cash"]]];
+const OUTPAY = [["cash", "Cash", ["cash"]], ["transfer", "Transfer", ["transfer"]], ["pos", "POS", ["pos"]], ["tr_cash", "Transfer + Cash", ["transfer", "cash"]], ["pos_cash", "POS + Cash", ["pos", "cash"]], ["tr_pos", "Transfer + POS", ["transfer", "pos"]]];
 // Where stock is kept. Store = main store room; the others are cold storage.
 const LOCS = [["store", "Store"], ["fridge", "Fridge"], ["freezer", "Freezer"]];
 const LOCN = Object.fromEntries(LOCS);
@@ -1261,38 +1261,45 @@ function moveStockDlg(i0) {
    PURCHASES
    ===================================================================== */
 // Paying suppliers and expenses: one method or two, and how much is paid now. Anything unpaid becomes "We owe" in Debts.
-const outPayBox = (credit = true) => `<div class="grid2"><label>Paid by<select name="pm">${OUTPAY.map((m) => opt(m[0], m[1])).join("")}${credit ? opt("none", "Nothing paid yet (credit)") : ""}</select></label>
-  <label data-one>Amount paid now (₦)<input name="p0" type="number" min="0" step="1"></label></div>
-  <div class="grid2" data-op2 hidden><label><span class="a1"></span> amount (₦)<input name="p1" type="number" min="0" step="1"></label><label><span class="a2"></span> amount (₦)<input name="p2" type="number" min="0" step="1"></label></div>
-  <div class="note warn" data-owe hidden></div>`;
+// How a supplier or expense was paid: buttons, one amount box per method, and an optional reference
+let payBoxN = 0;
+const outPayBox = (credit = true) => { const k = "pm" + (payBoxN++);
+  return `<fieldset class="paybox" style="border:0;display:grid;gap:.7rem"><legend style="font-weight:600;margin-bottom:.4rem">How was it paid?</legend>
+  <div class="methods">${OUTPAY.map((m, j) => `<label><input type="radio" name="${k}" data-pm value="${m[0]}"${j === 0 ? " checked" : ""}><span>${m[1]}</span></label>`).join("")}${credit ? `<label><input type="radio" name="${k}" data-pm value="none"><span>Not paid yet</span></label>` : ""}</div>
+  <div class="grid2" data-amts><label data-f="a1"><span class="a1"></span> amount (₦)<input name="p1" type="number" min="0" step="1"></label><label data-f="a2"><span class="a2"></span> amount (₦)<input name="p2" type="number" min="0" step="1"></label></div>
+  <label data-ref>Transfer or POS reference <span class="hint">(optional, helps when checking the bank)</span><input name="pr" maxlength="60"></label>
+  <div class="note" data-split hidden></div><div class="note warn" data-owe hidden></div></fieldset>`; };
 const fld = (el) => new Proxy({}, { get: (_, n) => el.querySelector(`[name="${String(n)}"]`) });
+const pmOf = (f) => { const v = f.querySelector("[data-pm]:checked")?.value || "cash"; return v === "none" ? ["none", "Not paid yet", []] : OUTPAY.find((x) => x[0] === v); };
 function outPayWire(f, totalFn) {
   const F = fld(f);
   let touched = false;
   const up = (e) => {
-    const m = OUTPAY.find((x) => x[0] === F.pm.value), none = F.pm.value === "none", two = !none && m[2].length === 2, T = Math.round(totalFn());
-    $("[data-op2]", f).hidden = !two; $("[data-one]", f).hidden = two || none;
-    if (two) { $(".a1", f).textContent = PLAB[m[2][0]]; $(".a2", f).textContent = PLAB[m[2][1]]; }
-    if (!two && !none && !touched) F.p0.value = T || "";
-    if (e?.target === F.pm && two) F.p1.focus();
-    const paid = none ? 0 : two ? Math.round(num(F.p1.value)) + Math.round(num(F.p2.value)) : Math.round(num(F.p0.value)), owe = T - paid;
+    const m = pmOf(f), none = m[0] === "none", two = m[2].length === 2, T = Math.round(totalFn()), picked = e?.target?.matches?.("[data-pm]");
+    $("[data-amts]", f).hidden = none; $("[data-f=a2]", f).hidden = !two; $("[data-ref]", f).hidden = none || !m[2].some((x) => x !== "cash");
+    if (!none) { $(".a1", f).textContent = PLAB[m[2][0]]; if (two) $(".a2", f).textContent = PLAB[m[2][1]]; }
+    if (picked) { touched = false; F.p1.value = ""; F.p2.value = ""; }
+    if (!touched && !none) { if (two) { if (!F.p1.value) F.p2.value = ""; } else F.p1.value = T || ""; }
+    if (picked && !none) F.p1.focus();
+    const a = Math.round(num(F.p1.value)), b = two ? Math.round(num(F.p2.value)) : 0, paid = none ? 0 : a + b, owe = T - paid;
+    const sp = $("[data-split]", f); sp.hidden = !two || !paid; sp.textContent = two ? `Recorded as ${PLAB[m[2][0]]} ${money(a)} + ${PLAB[m[2][1]]} ${money(b)} = ${money(paid)}` : "";
     const w = $("[data-owe]", f); w.hidden = !(owe > 0) && !(owe < 0);
     w.textContent = owe > 0 ? `${money(owe)} not paid yet. It will be recorded under Debts → We owe.` : owe < 0 ? `You have entered ${money(-owe)} more than the total.` : "";
   };
-  F.pm.addEventListener("change", up); F.p0.addEventListener("input", () => { touched = true; up(); });
-  F.p1.addEventListener("input", () => { F.p2.value = Math.max(0, Math.round(totalFn()) - Math.round(num(F.p1.value))) || ""; up(); }); F.p2.addEventListener("input", up);
+  f.addEventListener("change", (e) => { if (e.target.matches("[data-pm]")) up(e); });
+  F.p1.addEventListener("input", () => { touched = true; if (pmOf(f)[2].length === 2) F.p2.value = Math.max(0, Math.round(totalFn()) - Math.round(num(F.p1.value))) || ""; up(); });
+  F.p2.addEventListener("input", () => { touched = true; up(); });
   f._payUp = up; up();
 }
 function outPayRead(f, total) {
-  const F = fld(f);
-  const none = F.pm.value === "none", m = none ? ["none", "Credit", []] : OUTPAY.find((x) => x[0] === F.pm.value), pay = { cash: 0, pos: 0, transfer: 0 };
-  if (m[2].length === 1) pay[m[2][0]] = Math.round(num(F.p0.value));
-  else if (m[2].length === 2) { pay[m[2][0]] = Math.round(num(F.p1.value)); pay[m[2][1]] = Math.round(num(F.p2.value)); }
+  const F = fld(f), m = pmOf(f), pay = { cash: 0, pos: 0, transfer: 0 };
+  if (m[2][0]) pay[m[2][0]] = Math.round(num(F.p1.value));
+  if (m[2][1]) pay[m[2][1]] = Math.round(num(F.p2.value));
   const paid = pay.cash + pay.pos + pay.transfer;
   if (paid > total) fail(`You entered ${money(paid)} paid, which is more than the total of ${money(total)}.`);
-  return { method: paid ? m[1] : "Credit", pay, paid, owe: total - paid };
+  return { method: paid ? m[1] : "Credit", pay, paid, owe: total - paid, payRef: F.pr?.value.trim() || "" };
 }
-const payOutText = (x) => x.pay ? ["cash", "pos", "transfer"].filter((k) => x.pay[k] > 0).map((k) => `${PLAB[k]} ${money(x.pay[k])}`).join(" + ") : esc(x.method || "");
+const payOutText = (x) => (x.pay ? ["transfer", "pos", "cash"].filter((k) => x.pay[k] > 0).map((k) => `${PLAB[k]} ${money(x.pay[k])}`).join(" + ") : esc(x.method || "")) + (x.payRef ? `<br><small>Ref ${esc(x.payRef)}</small>` : "");
 
 /* =====================================================================
    PURCHASES
@@ -1387,14 +1394,14 @@ function purDlg() {
       const used = secs.filter((x) => x.items.length || x.name);
       if (!used.length) fail("Add a supplier and at least one item.");
       used.forEach((x) => { if (!x.name) fail(`Enter the name of supplier ${x.j + 1}.`); if (!x.items.length) fail(`Add at least one item with a quantity for ${x.name}.`); });
-      const plan = used.map((x) => { const total = sum(x.items, (i) => i.total), pay = outPayRead(x.sec, total), got = x.sec.querySelector("input[type=radio]:checked").value === "yes";
+      const plan = used.map((x) => { const total = sum(x.items, (i) => i.total), pay = outPayRead(x.sec, total), got = x.sec.querySelector('input[name^="dv"]:checked').value === "yes";
         if (!got && pay.owe > 0) fail(`${x.name}: goods waiting for delivery must be fully paid first.`); return { ...x, total, pay, got }; });
       const owing = plan.filter((x) => x.pay.owe > 0 && !x.ph);
       if (owing.length && !confirm(`${owing.map((x) => `${money(x.pay.owe)} owed to ${x.name}`).join(", ")} with no phone number. Continue?`)) return false;
       const bt = writeBatch(db), trip = doc(col("purchases")).id;
       plan.forEach((x) => {
         const ref = doc(col("purchases"));
-        bt.set(ref, { supplier: x.name, phone: x.ph, method: x.pay.method, pay: x.pay.pay, paid: x.pay.paid, items: x.items, total: x.total, note: f.n.value.trim(), trip, status: x.got ? "received" : "pending", ...stamp0() });
+        bt.set(ref, { supplier: x.name, phone: x.ph, method: x.pay.method, pay: x.pay.pay, paid: x.pay.paid, payRef: x.pay.payRef, items: x.items, total: x.total, note: f.n.value.trim(), trip, status: x.got ? "received" : "pending", ...stamp0() });
         if (x.got) stockIn(bt, x.items);
         else newDebt(bt, { type: "in", party: x.name, phone: x.ph, amount: x.total, desc: "Goods paid for, not delivered", items: x.items, src: "purchase", refId: ref.id });
         if (x.pay.owe > 0) newDebt(bt, { type: "out", party: x.name, phone: x.ph, amount: x.pay.owe, desc: "Balance on purchase: " + x.items.map((i) => i.name).join(", "), src: "purchase", refId: ref.id });
@@ -1581,12 +1588,12 @@ SHELL.expenses = () => {
       <label>Amount (₦)<input name="a" type="number" min="1" step="1" required></label>
       ${outPayBox()}
       <div class="grid2"><label>Paid to <span class="hint">(needed if not fully paid)</span><input name="t" maxlength="80"></label><label>Their phone <span class="hint">(optional)</span><input name="ph" type="tel" maxlength="20"></label></div>`,
-    onOpen: (f) => outPayWire(f, () => num(f.a.value)),
+    onOpen: (f) => { outPayWire(f, () => num(f.a.value)); f.a.addEventListener("input", () => f._payUp()); },
     onSubmit: async (f) => {
       const a = Math.round(num(f.a.value)); if (!f.d.value.trim()) fail("Say what the expense was for."); if (!(a > 0)) fail("Enter the amount.");
       const pay = outPayRead(f, a), bt = writeBatch(db), ref = doc(col("expenses"));
       if (pay.owe > 0 && !f.t.value.trim()) fail("Enter who it is owed to.");
-      bt.set(ref, { cat: f.c.value, desc: f.d.value.trim(), amount: a, method: pay.method, pay: pay.pay, paid: pay.paid, payee: f.t.value.trim(), ...stamp0() });
+      bt.set(ref, { cat: f.c.value, desc: f.d.value.trim(), amount: a, method: pay.method, pay: pay.pay, paid: pay.paid, payRef: pay.payRef, payee: f.t.value.trim(), ...stamp0() });
       if (pay.owe > 0) newDebt(bt, { type: "out", party: f.t.value.trim(), phone: f.ph.value.trim(), amount: pay.owe, desc: "Unpaid expense: " + f.d.value.trim(), src: "expense", refId: ref.id });
       await commit(bt); toast(pay.owe > 0 ? `Expense saved. ${money(pay.owe)} owed is under Debts.` : "Expense saved");
     }
