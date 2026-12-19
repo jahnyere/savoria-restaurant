@@ -195,6 +195,31 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
 .note{background:#EFF6FF;color:var(--prid);border-radius:10px;padding:.7rem .9rem;font-size:.92rem}
 .note.warn{background:var(--warnbg);color:var(--warn)}
 
+/* Cooking and purchase lines with more fields */
+.ln.ln5{grid-template-columns:2fr 1fr 1fr 1.4fr 44px}
+.ln.ln6{grid-template-columns:2fr .9fr 1fr 1fr 1fr 44px}
+/* Low-stock banner */
+.lowbar{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin:1rem 2rem 0;padding:.7rem .9rem .7rem 1rem;border-radius:12px;background:var(--badbg);border:1px solid #FECACA;border-left:5px solid var(--bad);color:#7F1D1D}
+.lowbar span{flex:1;min-width:220px}
+.lowbar .x{width:36px;height:36px;font-size:1.3rem;color:#7F1D1D}
+/* Stock movement */
+.mv{display:inline-flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.arrow{font-weight:700;color:var(--pri);font-size:1.1rem}
+.arrow.big{font-size:1.8rem;align-self:end;padding-bottom:.35rem}
+.mvrow{display:grid;grid-template-columns:1fr auto 1fr;gap:.8rem;align-items:end}
+.locs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.6rem}
+.loc{border:1.5px solid var(--line);border-radius:12px;padding:.7rem .8rem;display:grid;gap:.15rem;background:#fff}
+.loc small{font-weight:600}
+.loc b{font-size:1.02rem}
+.loc span{font-size:.85rem;font-weight:700}
+.loc.out{border-color:#FCA5A5;background:var(--badbg)}.loc.out span{color:var(--bad)}
+.loc.in{border-color:#86EFAC;background:var(--okbg)}.loc.in span{color:var(--ok)}
+/* Financial statements */
+table.fin td{padding:.55rem .4rem}
+table.fin tr.tot td{border-top:2px solid var(--ink);font-weight:600}
+table.fin tr.sub td{font-weight:600;color:var(--mute)}
+table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
+
 /* Staff boxes */
 .staff{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 .sbox{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem;display:grid;gap:.8rem;background:#fff}
@@ -241,7 +266,9 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
   .card{padding:1rem}
   .kpis{grid-template-columns:1fr 1fr}.kpi b{font-size:1.3rem}
   .foods{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:.6rem}
-  .ln{grid-template-columns:1fr 1fr 44px}.ln>:first-child{grid-column:1/-1}
+  .ln,.ln.ln5,.ln.ln6{grid-template-columns:1fr 1fr 44px}.ln>:first-child{grid-column:1/-1}.ln .av{grid-column:1/-1;padding:0}
+  .lowbar{margin:.8rem 1rem 0}
+  .locs{grid-template-columns:1fr}
   dialog{width:calc(100vw - .75rem);max-height:95vh}
   .mf .btn{flex:1}
 }
@@ -329,6 +356,8 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
     <nav id="nav" aria-label="Main menu"></nav>
     <div class="me">
       <span><b id="me-n"></b><br><span id="me-r"></span></span>
+      <button class="lnk" id="voice" hidden>Voice alerts: on</button>
+      <button class="lnk" id="notif" hidden>Allow pop-up alerts on this device</button>
       <button class="lnk" id="inst" hidden>Install app on this device</button>
       <button class="lnk" data-signout>Sign out</button>
     </div>
@@ -353,6 +382,7 @@ dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
       </div>
     </header>
 
+    <div class="lowbar" id="lowbar" role="status" aria-live="polite" hidden></div>
     <main>
       <section class="page" id="p-dashboard" hidden></section>
       <section class="page" id="p-sales" hidden>

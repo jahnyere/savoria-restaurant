@@ -54,21 +54,20 @@ const rows = (s) => s.docs.map((d) => { const x = d.data({ serverTimestamps: "es
 const PERMS = [
   ["dashboard", "See dashboard and daily totals"],
   ["sales", "Sell food and drinks (Sales screen)"],
-  ["orders", "See all sales and reprint receipts"],
+  ["orders", "See sales history and reprint receipts"],
   ["void", "Cancel (void) a sale"],
-  ["kitchen", "Kitchen: record cooking, move food to counter, write-offs"],
-  ["inventory", "Inventory: add items and correct counts"],
+  ["kitchen", "Kitchen: record cooking, move food to counter, write-offs, move stock to fridge/freezer"],
+  ["inventory", "Inventory: add items, correct counts, move stock between store, fridge and freezer"],
   ["purchases", "Record purchases from suppliers"],
   ["expenses", "Record expenses"],
-  ["receivables", "Collect money customers owe"],
-  ["reports", "See reports and profit"],
+  ["reports", "See financial reports and profit"],
   ["prices", "Change menu prices", "Recommended: owner only"]
 ];
 const ROLES = [
-  ["manager", "Manager", ["dashboard", "sales", "orders", "void", "kitchen", "inventory", "purchases", "expenses", "receivables", "reports"]],
-  ["accountant", "Accountant", ["dashboard", "orders", "purchases", "expenses", "receivables", "reports"]],
-  ["supervisor", "Supervisor", ["dashboard", "sales", "orders", "kitchen", "receivables"]],
-  ["cashier", "Cashier", ["sales", "orders", "receivables"]],
+  ["manager", "Manager", ["dashboard", "sales", "orders", "void", "kitchen", "inventory", "purchases", "expenses", "reports"]],
+  ["accountant", "Accountant", ["dashboard", "orders", "purchases", "expenses", "reports"]],
+  ["supervisor", "Supervisor", ["dashboard", "sales", "orders", "kitchen"]],
+  ["cashier", "Cashier", ["sales", "orders"]],
   ["storekeeper", "Storekeeper", ["inventory", "purchases"]],
   ["kitchen", "Chef / Kitchen", ["kitchen"]],
   ["waiter", "Waiter", ["sales"]],
@@ -78,21 +77,25 @@ const ROLES = [
 const ROLE = Object.fromEntries(ROLES.map((r) => [r[0], r]));
 const rank = (r) => { const i = ROLES.findIndex((x) => x[0] === r); return i < 0 ? 99 : i; };
 const METHODS = [["cash", "Cash", ["cash"]], ["pos", "POS", ["pos"]], ["transfer", "Transfer", ["transfer"]], ["cash_pos", "Cash + POS", ["cash", "pos"]],
-  ["cash_tr", "Cash + Transfer", ["cash", "transfer"]], ["pos_tr", "POS + Transfer", ["pos", "transfer"]], ["later", "Pay later (owed)", []]];
+  ["cash_tr", "Cash + Transfer", ["cash", "transfer"]], ["pos_tr", "POS + Transfer", ["pos", "transfer"]]];
+// Ways to pay suppliers and expenses
+const OUTPAY = [["cash", "Cash", ["cash"]], ["transfer", "Transfer", ["transfer"]], ["pos", "POS", ["pos"]], ["tr_cash", "Transfer + Cash", ["transfer", "cash"]], ["pos_cash", "POS + Cash", ["pos", "cash"]]];
+// Where stock is kept. Store = main store room; the others are cold storage.
+const LOCS = [["store", "Store"], ["fridge", "Fridge"], ["freezer", "Freezer"]];
+const LOCN = Object.fromEntries(LOCS);
 const PLAB = { cash: "Cash", pos: "POS", transfer: "Transfer" };
 const CAT_ORDER = ["Rice", "Pasta", "Swallow & soups", "Proteins", "Sides & small chops", "Drinks"];
 const INV_CATS = ["Food stuff", "Protein", "Vegetables", "Oil", "Spices & seasoning", "Drinks", "Packaging", "Gas & others"];
-const UNITS = ["bag", "paint", "cup", "derica", "mudu", "piece", "kg", "litre", "jerrycan (25L)", "gallon", "carton", "pack", "crate", "bottle", "can", "tin", "sachet", "cube", "tuber", "bunch", "finger", "basket", "bundle", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
+const UNITS = ["bag", "half bag", "paint", "derica", "mudu", "cup", "tin", "kg", "g", "litre", "jerrycan (25L)", "gallon", "bottle", "can", "crate", "carton", "pack", "sachet", "cube", "piece", "fish", "tuber", "bunch", "finger", "basket", "bundle", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
 const SELL_UNITS = ["plate", "piece", "portion", "wrap", "bowl", "cup", "bottle", "can", "pack", "fish", "platter", "glass"];
 const CONTAINERS = ["cooler", "pot", "tray", "bucket", "basin", "flask"];
 const EXP_CATS = ["Cooking gas", "Diesel / fuel", "Electricity", "Salaries & wages", "Rent", "Repairs & maintenance", "Transport & logistics", "Cleaning & toiletries", "Levies & taxes", "Bank & POS charges", "Other"];
-const PAYVIA = ["Cash", "Transfer", "POS", "Credit (not yet paid)"];
 const WO_REASONS = ["Spoilt / leftover thrown away", "Burnt or badly cooked", "Staff meal", "Complimentary (free to customer)", "Other"];
 
 /* ---------- State ---------- */
 const S = {
-  u: null, me: null, set: undefined, menu: [], inv: [], staff: [], recv: [], logs: [],
-  orders: [], cols: [], prod: [], trf: [], wo: [], pur: [], exp: [], adj: [],
+  u: null, me: null, set: undefined, menu: [], inv: [], staff: [], logs: [], pend: [],
+  orders: [], prod: [], trf: [], wo: [], pur: [], exp: [], adj: [], mov: [],
   cart: new Map(), cat: "All", q: "", page: "", rkey: "today", rfrom: "", rto: "",
   subs: [], rsubs: [], gsubs: false, started: false, built: new Set(), adminTab: "", staffDirty: false
 };
@@ -145,7 +148,7 @@ const menuItem = (id) => S.menu.find((m) => m.id === id);
 const per = (i) => (+i?.per > 0 ? +i.per : 1);
 const costUse = (i) => (i ? (+i.cost || 0) / per(i) : 0);
 const useUnit = (i) => (i?.useUnit || i?.unit || "");
-const pl = (u, q) => (q === 1 || !u || /^(kg|g|cl|ml)\b/i.test(u)) ? u : u.replace(/^[a-z]+/i, (w) => /(s|sh|ch|x)$/i.test(w) ? w + "es" : w + "s");
+const pl = (u, q) => (q === 1 || !u || /^(kg|g|cl|ml|fish)\b/i.test(u)) ? u : u.replace(/^[a-z]+/i, (w) => /(s|sh|ch|x)$/i.test(w) ? w + "es" : w + "s");
 function fq(i, q) {
   q = r2(q); if (!i) return String(q);
   const p = per(i); if (p <= 1 || !i.useUnit || i.useUnit === i.unit) return `${q} ${pl(i.unit, q)}`;
@@ -154,7 +157,23 @@ function fq(i, q) {
   if (w) out.push(`${w} ${pl(i.unit, w)}`); if (rem || !w) out.push(`${rem} ${pl(i.useUnit, rem)}`);
   return (neg ? "−" : "") + out.join(" + ");
 }
-const isLow = (i) => (+i.qty || 0) <= (+i.reorder || 0) * per(i);
+const lowAt = (i) => (i.low != null ? +i.low : (+i.reorder || 0) * per(i));   // alert level, in kitchen units
+// Items never bought yet (no stock, no cost) are not alerted as "finished".
+const isLow = (i) => i.active !== false && (+i.qty || 0) <= lowAt(i) && (lowAt(i) > 0 || +i.cost > 0) && !((+i.qty || 0) <= 0 && !(+i.cost > 0));
+// Quantity in each place. qty is the total; fridge and freezer are kept in cold.*; the store holds the rest.
+const locQ = (i, l) => { const f = Math.max(0, +i?.cold?.fridge || 0), z = Math.max(0, +i?.cold?.freezer || 0);
+  return l === "fridge" ? f : l === "freezer" ? z : r2((+i?.qty || 0) - f - z); };
+// Units an item can be counted or bought in: [name, kitchen units in one]
+const unitsOf = (i) => { const u = [[i.unit, per(i)]]; if (per(i) > 1 && i.useUnit && i.useUnit !== i.unit) u.push([i.useUnit, 1]); return u; };
+// Take q kitchen-units out of an item, cold places first or from a named place. Returns the Firestore update and where it came from.
+function takeOut(i, q, from) {
+  const order = from ? [from] : ["fridge", "freezer", "store"], took = {}; let left = q;
+  for (const l of order) { if (left <= 0) break; const t = Math.min(left, Math.max(0, locQ(i, l))); if (t > 0) { took[l] = r2(t); left = r2(left - t); } }
+  if (left > 0) took[order[order.length - 1]] = r2((took[order[order.length - 1]] || 0) + left);
+  const upd = { qty: increment(-r2(q)) };
+  ["fridge", "freezer"].forEach((l) => { if (took[l]) upd["cold." + l] = increment(-took[l]); });
+  return { upd, took };
+}
 const activeMenu = () => S.menu.filter((m) => m.active !== false);
 const cooked = () => S.menu.filter((m) => m.kind === "cooked" && m.active !== false);
 function avail(m) {
@@ -184,7 +203,7 @@ function subRange() {
   S.rsubs.forEach((u) => u()); S.rsubs = [];
   const R = range();
   const q = (c) => query(col(c), where("at", ">=", Timestamp.fromDate(R.from)), where("at", "<", Timestamp.fromDate(R.end)), orderBy("at", "desc"), limit(3000));
-  [["orders", "orders"], ["collections", "cols"], ["production", "prod"], ["transfers", "trf"], ["writeoffs", "wo"], ["purchases", "pur"], ["expenses", "exp"], ["adjustments", "adj"]]
+  [["orders", "orders"], ["production", "prod"], ["transfers", "trf"], ["writeoffs", "wo"], ["purchases", "pur"], ["expenses", "exp"], ["adjustments", "adj"], ["moves", "mov"]]
     .forEach(([c, k]) => { S[k] = []; S.rsubs.push(onSnapshot(q(c), (s) => { S[k] = rows(s); paint(); }, (e) => { console.error(c, e); })); });
   paint();
 }
@@ -278,7 +297,7 @@ $("#v-setup").onsubmit = async (e) => {
   b.disabled = false;
 };
 
-function stopAll() { S.subs.forEach((u) => u()); S.rsubs.forEach((u) => u()); S.subs = []; S.rsubs = []; S.gsubs = false; S.started = false; S.built.clear(); }
+function stopAll() { lowSeen = null; S.subs.forEach((u) => u()); S.rsubs.forEach((u) => u()); S.subs = []; S.rsubs = []; S.gsubs = false; S.started = false; S.built.clear(); }
 
 onAuthStateChanged(auth, async (u) => {
   stopAll(); S.u = u; S.me = null; OWNER = false; CAN = {};
@@ -315,13 +334,12 @@ onAuthStateChanged(auth, async (u) => {
 const PAGES = [
   ["dashboard", "Dashboard", () => can("dashboard"), true],
   ["sales", "Sales", () => can("sales"), false],
-  ["orders", "Orders", () => can("orders") || can("void"), true],
+  ["orders", "Sales history", () => can("orders") || can("void"), true],
   ["kitchen", "Kitchen", () => can("kitchen"), true],
-  ["inventory", "Inventory", () => can("inventory") || can("purchases") || can("kitchen"), false],
+  ["inventory", "Inventory", () => can("inventory") || can("purchases") || can("kitchen"), true],
   ["purchases", "Purchases", () => can("purchases"), true],
   ["expenses", "Expenses", () => can("expenses"), true],
-  ["receivables", "Receivables", () => can("receivables"), true],
-  ["reports", "Reports", () => can("reports"), true],
+  ["reports", "Financial reports", () => can("reports"), true],
   ["admin", "Admin settings", () => OWNER || can("prices"), false]
 ];
 function startApp() {
@@ -332,8 +350,8 @@ function startApp() {
   if (!S.gsubs) {
     S.gsubs = true;
     S.subs.push(onSnapshot(col("menu"), (s) => { S.menu = rows(s).sort((a, b) => catSort(a.cat || "", b.cat || "") || a.name.localeCompare(b.name)); paint(); }, console.error));
-    S.subs.push(onSnapshot(col("inventory"), (s) => { S.inv = rows(s).sort((a, b) => a.name.localeCompare(b.name)); paint(); }, console.error));
-    S.subs.push(onSnapshot(query(col("orders"), where("balance", ">", 0)), (s) => { S.recv = rows(s).filter((o) => o.status !== "void").sort((a, b) => a.at - b.at); paint(); }, console.error));
+    S.subs.push(onSnapshot(col("inventory"), (s) => { S.inv = rows(s).sort((a, b) => a.name.localeCompare(b.name)); lowCheck(); paint(); }, console.error));
+    S.subs.push(onSnapshot(query(col("purchases"), where("status", "==", "pending")), (s) => { S.pend = rows(s).sort((a, b) => a.at - b.at); paint(); }, console.error));
     if (OWNER) {
       S.subs.push(onSnapshot(col("users"), (s) => { S.staff = s.docs.map((d) => ({ id: d.id, ...d.data() })); if (!S.staffDirty) paint(); }, console.error));
       S.subs.push(onSnapshot(query(col("logs"), orderBy("at", "desc"), limit(300)), (s) => { S.logs = rows(s); paint(); }, console.error));
@@ -341,7 +359,7 @@ function startApp() {
     subRange();
   }
   S.started = true;
-  applySettings(); route();
+  applySettings(); voiceBtn(); route(); lowCheck();
 }
 function applySettings() {
   const n = S.set?.name || "Savoria";
@@ -392,6 +410,51 @@ $("#r-go").onclick = () => { S.rfrom = $("#r-from").value; S.rto = $("#r-to").va
 const tick = () => { const d = new Date(); $("#clock").textContent = d.toLocaleDateString("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", year: "numeric" }) + " · " + fTime(d) + " WAT"; };
 tick(); setInterval(tick, 20000);
 
+/* ---------- Low-stock alerts: banner, spoken alert and pop-up notification ---------- */
+const seesStock = () => can("inventory") || can("purchases") || can("kitchen") || can("dashboard");
+let lowSeen = null;
+const voiceOn = () => { try { return localStorage.getItem("sv-voice") !== "off"; } catch (e) { return true; } };
+function speak(t) {
+  if (!voiceOn() || !("speechSynthesis" in window)) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = "en-GB"; u.rate = 0.95; speechSynthesis.speak(u); } catch (e) { }
+}
+function popup(title, body) {
+  try {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    navigator.serviceWorker?.ready.then((r) => r.showNotification(title, { body, icon: "icons/icon-192.png", tag: "sv-low", renotify: true }))
+      .catch(() => new Notification(title, { body, icon: "icons/icon-192.png" }));
+  } catch (e) { }
+}
+function lowText(i) { return (+i.qty || 0) <= 0 ? `${i.name} has finished` : `${i.name} is low: only ${fq(i, i.qty)} left`; }
+function lowCheck() {
+  if (!S.started || !seesStock() || !S.inv.length) return;
+  const low = S.inv.filter(isLow), ids = new Set(low.map((i) => i.id));
+  const fresh = lowSeen ? low.filter((i) => !lowSeen.has(i.id)) : null;
+  lowSeen = ids; lowBar(low);
+  if (fresh === null) { if (low.length) speak(`Attention. ${low.length} kitchen item${low.length > 1 ? "s are" : " is"} low or finished. Please restock.`); return; }
+  fresh.forEach((i) => {
+    const t = lowText(i) + ". Restock now to avoid running out.";
+    toast("Low stock: " + t, true); speak("Low stock alert. " + t); popup("Low stock: " + i.name, t);
+  });
+}
+function lowBar(low) {
+  const b = $("#lowbar"); if (!b) return;
+  low = low || S.inv.filter(isLow);
+  b.hidden = !low.length || !seesStock() || S.lowHide;
+  if (b.hidden) return;
+  b.innerHTML = `<span><b>Low stock:</b> ${low.slice(0, 4).map((i) => esc(lowText(i))).join(" · ")}${low.length > 4 ? ` and ${low.length - 4} more` : ""}. Restock to avoid running out.</span>
+    <a class="btn sm" href="#inventory">View inventory</a><button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
+  $("#lowx").onclick = () => { S.lowHide = true; b.hidden = true; };
+}
+function voiceBtn() {
+  const b = $("#voice"); if (!b) return;
+  b.textContent = "Voice alerts: " + (voiceOn() ? "on" : "off");
+  b.hidden = !seesStock();
+  const n = $("#notif"); if (n) n.hidden = !seesStock() || !("Notification" in window) || Notification.permission !== "default";
+}
+$("#voice").onclick = () => { try { localStorage.setItem("sv-voice", voiceOn() ? "off" : "on"); } catch (e) { } voiceBtn(); if (voiceOn()) speak("Voice alerts are on."); };
+$("#notif").onclick = () => Notification.requestPermission().then(voiceBtn);
+
 /* ---------- Shared bits ---------- */
 const empty = (t) => `<p class="empty">${t}</p>`;
 const kpi = (l, v, s) => `<div class="kpi"><small>${l}</small><b>${v}</b><span>${s || ""}</span></div>`;
@@ -400,12 +463,15 @@ const bars = (list, fmt = money, max = 10) => {
   return L.length ? `<div class="bars">${L.map(([k, v]) => `<div><div class="l"><span>${esc(k)}</span><b>${fmt(v)}</b></div><div class="bar"><i style="width:${Math.round(v / t * 100)}%"></i></div></div>`).join("")}</div>` : empty("Nothing recorded in this period.");
 };
 const grp = (arr, kf, vf) => { const m = {}; arr.forEach((x) => { const k = kf(x); m[k] = (m[k] || 0) + (+vf(x) || 0); }); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+const moneyOut = () => {
+  const m = { cash: 0, pos: 0, transfer: 0 };
+  [...S.pur, ...S.exp].forEach((x) => { if (x.pay) ["cash", "pos", "transfer"].forEach((k) => (m[k] += +x.pay[k] || 0)); else { const k = /transfer/i.test(x.method) ? "transfer" : /pos/i.test(x.method) ? "pos" : "cash"; m[k] += +(x.total ?? x.amount) || 0; } });
+  return m;
+};
 const payText = (o) => ["cash", "pos", "transfer"].filter((k) => o.pay?.[k] > 0).map((k) => `${PLAB[k]} ${money(o.pay[k])}`).join(" · ");
 function payBadge(o) {
   if (o.status === "void") return '<span class="b grey">Cancelled</span>';
-  if ((o.balance || 0) <= 0) return `<span class="b ok">Paid</span>`;
-  if ((o.paid || 0) > 0) return `<span class="b warn">Part paid · owes ${money(o.balance)}</span>`;
-  return `<span class="b bad">Owes ${money(o.balance)}</span>`;
+  return `<span class="b ok">Paid · ${esc(o.method || "")}</span>`;
 }
 const itemsText = (o) => (o.items || []).map((i) => `${i.qty} × ${i.name}`).join(", ");
 function csv(rowsA, name) {
@@ -418,7 +484,6 @@ const sales = () => S.orders.filter((o) => o.status !== "void");
 function moneyIn() {
   const m = { cash: 0, pos: 0, transfer: 0 };
   sales().forEach((o) => ["cash", "pos", "transfer"].forEach((k) => (m[k] += +o.pay?.[k] || 0)));
-  S.cols.forEach((c) => (m[c.method] = (m[c.method] || 0) + (+c.amount || 0)));
   return m;
 }
 
@@ -440,7 +505,7 @@ function showReceipt(o) {
   const st = o.status === "void" ? "CANCELLED" : (o.balance || 0) <= 0 ? "PAID" : (o.paid || 0) > 0 ? "PART PAID" : "NOT PAID";
   const P = S.set || {};
   $("#rc").innerHTML = `<div class="rh"><b>${esc((P.name || "Savoria").toUpperCase())}</b>${P.address ? `<div class="mute">${esc(P.address)}</div>` : ""}${P.phone ? `<div class="mute">${esc(P.phone)}</div>` : ""}</div>
-    <div>Receipt <b>${esc(o.no)}</b><br>${esc(fDT(o.at))}<br>Served by: ${esc(o.byName || "")}<br>${esc(o.type || "")}${o.note ? " · " + esc(o.note) : ""}${o.customer ? "<br>Customer: " + esc(o.customer) + (o.phone ? " · " + esc(o.phone) : "") : ""}</div>
+    <div>Receipt <b>${esc(o.no)}</b><br>${esc(fDT(o.at))}<br>Served by: ${esc(o.byName || "")}${o.note ? "<br>" + esc(o.note) : ""}${o.customer ? "<br>Customer: " + esc(o.customer) + (o.phone ? " · " + esc(o.phone) : "") : ""}</div>
     <table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>
     ${(o.items || []).map((i) => `<tr><td>${esc(i.name)}</td><td class="n">${i.qty}</td><td class="n">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join("")}</tbody></table>
     <div class="tot"><span>Total</span><span>${money(o.total)}</span></div>
@@ -464,12 +529,12 @@ const SHELL = {}, RENDER = {};
 SHELL.dashboard = () => { $("#p-dashboard").innerHTML = '<div id="dash" style="display:grid;gap:1.5rem"></div>'; };
 RENDER.dashboard = () => {
   const O = sales(), s = sum(O, (o) => o.total), n = O.length, M = moneyIn(), got = M.cash + M.pos + M.transfer;
-  const ex = sum(S.exp, (x) => x.amount), pu = sum(S.pur, (x) => x.total), owed = sum(S.recv, (o) => o.balance);
-  const low = S.inv.filter((i) => i.active !== false && isLow(i)), voids = S.orders.filter((o) => o.status === "void");
+  const ex = sum(S.exp, (x) => x.amount), pu = sum(S.pur, (x) => x.total);
+  const low = S.inv.filter(isLow), voids = S.orders.filter((o) => o.status === "void");
   const counter = cooked().filter((m) => (m.posQty || 0) > 0 || (m.kitchenQty || 0) > 0);
   const al = [
-    low.length && `<a class="alert" href="#inventory">${low.length} kitchen item${low.length > 1 ? "s" : ""} low or finished</a>`,
-    S.recv.length && `<a class="alert" href="#receivables">${S.recv.length} customer debt${S.recv.length > 1 ? "s" : ""} unpaid (${money(owed)})</a>`,
+    low.length && `<a class="alert" href="#inventory">${low.length} item${low.length > 1 ? "s" : ""} low or finished</a>`,
+    S.pend.length && `<a class="alert" href="#purchases">${S.pend.length} paid purchase${S.pend.length > 1 ? "s" : ""} not yet delivered</a>`,
     voids.length && `<a class="alert" href="#orders">${voids.length} cancelled sale${voids.length > 1 ? "s" : ""} in this period</a>`
   ].filter(Boolean);
   const best = grp(O.flatMap((o) => o.items || []), (i) => i.name, (i) => i.qty);
@@ -478,16 +543,17 @@ RENDER.dashboard = () => {
   <div class="kpis">
     ${kpi("Sales", money(s), n ? `${n} sale${n > 1 ? "s" : ""} · average ${money(s / n)}` : "No sales yet")}
     ${kpi("Money received", money(got), `Cash ${money(M.cash)} · POS ${money(M.pos)} · Transfer ${money(M.transfer)}`)}
-    ${kpi("Owed by customers", money(owed), S.recv.length ? `${S.recv.length} unpaid` : "Nobody owes")}
     ${kpi("Expenses", money(ex), S.exp.length + " recorded")}
     ${kpi("Purchases", money(pu), S.pur.length + " recorded")}
-    ${kpi("Sales minus spending", money(s - ex - pu), "Sales − purchases − expenses")}
+    ${kpi("Food ready at counter", money(sum(counter, (m) => (m.posQty || 0) * m.price)), "Value at selling price")}
+    ${kpi("Low or finished stock", low.length, low.length ? "Restock soon" : "All fine")}
   </div>
   <div class="cols">
-    <div class="card"><h2>Latest sales</h2><div class="tw">${O.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th></tr></thead><tbody>
+    <div class="card"><h2>Latest sales</h2><div class="tw">${S.orders.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th></tr></thead><tbody>
       ${S.orders.slice(0, 10).map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fTime(o.at)} · ${esc(o.byName || "")}</small></td><td>${esc(itemsText(o))}</td><td class="n">${money(o.total)}</td><td>${payBadge(o)}</td></tr>`).join("")}
       </tbody></table>` : empty("No sales in this period.")}</div></div>
     <div style="display:grid;gap:1.5rem;align-content:start">
+      <div class="card"><h2>Low or finished stock</h2>${low.length ? `<table><tbody>${low.slice(0, 8).map((i) => `<tr><td>${esc(i.name)}</td><td class="n"><span class="b ${(+i.qty || 0) <= 0 ? "bad" : "warn"}">${esc((+i.qty || 0) <= 0 ? "Finished" : fq(i, i.qty))}</span></td></tr>`).join("")}</tbody></table>${low.length > 8 ? `<p class="mute" style="margin-top:.6rem"><a href="#inventory">See all ${low.length}</a></p>` : ""}` : empty("Everything is above its alert level.")}</div>
       <div class="card"><h2>Money received by method</h2>${bars([["Cash", M.cash], ["POS", M.pos], ["Transfer", M.transfer]].filter((x) => x[1] > 0))}</div>
       <div class="card"><h2>Food ready</h2>${counter.length ? `<table><thead><tr><th>Food</th><th class="n">Kitchen</th><th class="n">Counter</th></tr></thead><tbody>${counter.map((m) => `<tr><td>${esc(m.name)}</td><td class="n">${r2(m.kitchenQty || 0)}</td><td class="n"><b>${r2(m.posQty || 0)}</b></td></tr>`).join("")}</tbody></table>` : empty("No cooked food in the kitchen or at the counter.")}</div>
       <div class="card"><h2>Best sellers</h2>${bars(best, (v) => v + " sold", 6)}</div>
@@ -556,8 +622,6 @@ function charge() {
   modal({
     title: "Take payment", submit: "Complete sale", wide: true,
     body: `<div class="sum"><div class="big"><span>Amount to pay</span><span>${money(total)}</span></div><div class="mute">${esc(CL.map((x) => x.qty + " × " + x.m.name).join(", "))}</div></div>
-    <div class="grid2"><label>Order type<select name="type"><option>Dine-in</option><option>Takeaway</option><option>Delivery</option></select></label>
-      <label>Table or note <span class="hint">(optional)</span><input name="note" maxlength="80" placeholder="e.g. Table 4"></label></div>
     <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.5rem">How is the customer paying?</legend>
       <div class="methods">${METHODS.map((m, i) => `<label><input type="radio" name="method" value="${m[0]}"${i === 0 ? " checked" : ""}><span>${m[1]}</span></label>`).join("")}</div></fieldset>
     <div class="grid2">
@@ -565,9 +629,8 @@ function charge() {
       <label data-f="pos">POS amount (₦)<input name="pos" type="number" min="0" step="1" inputmode="numeric"></label>
       <label data-f="transfer">Transfer amount (₦)<input name="transfer" type="number" min="0" step="1" inputmode="numeric"></label>
     </div>
-    <label data-f="ref">Transfer or POS reference <span class="hint">(optional)</span><input name="ref" maxlength="40"></label>
-    <div class="grid2"><label>Customer name <span class="hint" id="c-h">(optional)</span><input name="cust" maxlength="60" autocomplete="off"></label>
-      <label>Customer phone<input name="phone" type="tel" maxlength="20" autocomplete="off"></label></div>
+    <div class="grid2"><label data-f="ref">Transfer or POS reference <span class="hint">(optional)</span><input name="ref" maxlength="40"></label>
+      <label>Table or note <span class="hint">(optional)</span><input name="note" maxlength="80" placeholder="e.g. Table 4"></label></div>
     <div class="sum" id="psum" aria-live="polite"></div>`,
     onOpen: (f) => {
       const fields = ["cash", "pos", "transfer"];
@@ -576,17 +639,16 @@ function charge() {
         const m = meth(); fields.forEach((k) => { $(`[data-f=${k}]`, f).hidden = !m[2].includes(k); f[k].value = ""; });
         $("[data-f=ref]", f).hidden = !m[2].some((k) => k !== "cash");
         if (m[2].length === 1) f[m[2][0]].value = total;
-        calc(); if (m[2][0]) f[m[2][0]].focus();
+        calc(); f[m[2][0]].focus();
       };
       const calc = () => {
         const m = meth(), v = Object.fromEntries(fields.map((k) => [k, m[2].includes(k) ? Math.round(num(f[k].value)) : 0]));
         const non = v.pos + v.transfer, cashKept = Math.max(0, Math.min(v.cash, total - non)), change = Math.max(0, v.cash - cashKept);
-        const paid = Math.min(total, cashKept + non), bal = total - paid;
-        $("#c-h").textContent = bal > 0 ? "(needed: customer owes)" : "(optional)";
-        $("#psum").innerHTML = `<div><span>Paid now</span><b>${money(paid)}</b></div>${change ? `<div class="big"><span>Change to give</span><span>${money(change)}</span></div>` : ""}
+        const paid = Math.min(total, cashKept + non), short = total - paid;
+        $("#psum").innerHTML = `<div><span>Paid</span><b>${money(paid)}</b></div>${change ? `<div class="big"><span>Change to give</span><span>${money(change)}</span></div>` : ""}
           ${non > total ? `<div class="err">POS + transfer is more than the bill.</div>` : ""}
-          ${bal > 0 ? `<div class="big" style="color:var(--bad)"><span>Still owed</span><span>${money(bal)}</span></div><div class="mute">This will go to Receivables. Enter the customer's name and phone.</div>` : ""}`;
-        return { ...v, non, cashKept, change, paid, bal };
+          ${short > 0 ? `<div class="big" style="color:var(--bad)"><span>Still to pay</span><span>${money(short)}</span></div>` : ""}`;
+        return { ...v, non, cashKept, change, paid, short };
       };
       f.addEventListener("change", (e) => { if (e.target.name === "method") setM(); });
       f.addEventListener("input", (e) => {
@@ -599,19 +661,22 @@ function charge() {
     onSubmit: async (f) => {
       const c = f._calc(), m = METHODS.find((x) => x[0] === f.method.value);
       if (c.non > total) fail("POS + transfer is more than the bill.");
-      const cust = f.cust.value.trim(), phone = f.phone.value.trim();
-      if (c.bal > 0 && (!cust || phone.replace(/\D/g, "").length < 7)) fail("The customer still owes " + money(c.bal) + ". Enter their name and phone number.");
+      if (c.short > 0) fail(`The customer has paid ${money(c.paid)}. ${money(c.short)} is still to pay. Savoria does not sell on credit.`);
       for (const { m: it, qty } of cartLines()) if (blocking() && qty > avail(it)) fail(`Only ${avail(it)} of ${it.name} available now. Reduce the order.`);
       const now = new Date(), no = "SV" + ymd(now).slice(2).replace(/-/g, "") + "-" + hhmm(now) + "-" + Math.random().toString(36).slice(2, 5).toUpperCase();
-      const items = cartLines().map(({ m: it, qty }) => ({ id: it.id, name: it.name, qty, price: Math.round(+it.price || 0), unit: it.unit || "plate" }));
       const bt = writeBatch(db), ref = doc(col("orders"));
-      const o = { no, items, total, pay: { cash: c.cashKept, pos: c.pos, transfer: c.transfer }, tendered: c.cash, change: c.change, paid: c.paid, balance: c.bal,
-        method: m[1], ref: f.ref.value.trim(), type: f.type.value, note: f.note.value.trim(), customer: cust, phone, status: "done", day: ymd(now), ...stamp0() };
-      bt.set(ref, o);
-      cartLines().forEach(({ m: it, qty }) => {
+      const items = cartLines().map(({ m: it, qty }) => {
+        const line = { id: it.id, name: it.name, qty, price: Math.round(+it.price || 0), unit: it.unit || "plate" };
         if (it.kind === "cooked") bt.update(doc(db, "menu", it.id), { posQty: increment(-qty) });
-        if (it.kind === "stock" && it.invId) bt.update(doc(db, "inventory", it.invId), { qty: increment(-qty * (+it.usePer || 1)) });
+        if (it.kind === "stock" && it.invId && inv(it.invId)) {
+          const i = inv(it.invId), q = qty * (+it.usePer || 1), t = takeOut(i, q);   // drinks come from the fridge first, then the store
+          bt.update(doc(db, "inventory", i.id), t.upd); line.took = t.took; line.cost = Math.round(q * costUse(i));
+        }
+        return line;
       });
+      const o = { no, items, total, pay: { cash: c.cashKept, pos: c.pos, transfer: c.transfer }, tendered: c.cash, change: c.change, paid: total, balance: 0,
+        method: m[1], ref: f.ref.value.trim(), note: f.note.value.trim(), status: "done", day: ymd(now), ...stamp0() };
+      bt.set(ref, o);
       await commit(bt);
       S.cart.clear(); RENDER.sales();
       $("#dlg").close(); showReceipt({ ...o, id: ref.id, at: now });
@@ -621,55 +686,59 @@ function charge() {
 }
 
 /* =====================================================================
-   ORDERS
+   SALES HISTORY (every receipt; reprint, cancel, export)
    ===================================================================== */
 SHELL.orders = () => {
-  $("#p-orders").innerHTML = `<div class="ph"><input type="search" id="o-q" placeholder="Search receipt no., customer, phone or food" style="max-width:420px" aria-label="Search sales">
-    <select id="o-f" style="width:auto" aria-label="Filter"><option value="">All sales</option><option value="paid">Fully paid</option><option value="owed">Owing</option><option value="void">Cancelled</option></select>
-    <select id="o-t" style="width:auto" aria-label="Order type"><option value="">All types</option><option>Dine-in</option><option>Takeaway</option><option>Delivery</option></select>
+  $("#p-orders").innerHTML = `<div class="ph"><input type="search" id="o-q" placeholder="Search receipt no., food or staff name" style="max-width:420px" aria-label="Search sales">
+    <select id="o-f" style="width:auto" aria-label="Status"><option value="">All sales</option><option value="done">Completed</option><option value="void">Cancelled</option></select>
+    <select id="o-m" style="width:auto" aria-label="Payment method"><option value="">All payment methods</option>${METHODS.map((m) => opt(m[1])).join("")}</select>
     <span class="sp"></span><button class="btn ghost" id="o-x">Export to spreadsheet (CSV)</button></div>
     <p class="mute" id="o-s"></p><div class="card"><div class="tw" id="o-l"></div></div>`;
-  ["#o-q", "#o-f", "#o-t"].forEach((s) => ($(s).oninput = RENDER.orders));
+  ["#o-q", "#o-f", "#o-m"].forEach((s) => ($(s).oninput = RENDER.orders));
   $("#o-l").onclick = (e) => {
     const t = e.target.closest("button"); if (!t) return;
     const o = S.orders.find((x) => x.id === t.dataset.id); if (!o) return;
     if (t.dataset.a === "r") showReceipt(o); else if (t.dataset.a === "v") voidSale(o);
   };
   $("#o-x").onclick = () => {
-    const r = [["Receipt", "Date", "Time (WAT)", "Served by", "Type", "Customer", "Phone", "Items", "Total", "Cash", "POS", "Transfer", "Owed", "Status", "Cancel reason"]];
-    oList().forEach((o) => r.push([o.no, ymd(o.at), fTime(o.at), o.byName, o.type, o.customer, o.phone, itemsText(o), o.total, o.pay?.cash || 0, o.pay?.pos || 0, o.pay?.transfer || 0, o.balance || 0, o.status === "void" ? "Cancelled" : "Done", o.voidReason || ""]));
+    const r = [["Receipt", "Date", "Time (WAT)", "Served by", "Items", "Total", "Cash", "POS", "Transfer", "Method", "Reference", "Status", "Cancelled by", "Cancel reason"]];
+    oList().forEach((o) => r.push([o.no, ymd(o.at), fTime(o.at), o.byName, itemsText(o), o.total, o.pay?.cash || 0, o.pay?.pos || 0, o.pay?.transfer || 0, o.method || "", o.ref || "", o.status === "void" ? "Cancelled" : "Completed", o.voidByName || "", o.voidReason || ""]));
     csv(r, `sales_${range().f}_to_${range().to}.csv`);
   };
 };
 function oList() {
-  const q = ($("#o-q")?.value || "").trim().toLowerCase(), f = $("#o-f")?.value, t = $("#o-t")?.value;
-  return S.orders.filter((o) => (!q || [o.no, o.customer, o.phone, itemsText(o)].join(" ").toLowerCase().includes(q))
-    && (!t || o.type === t) && (!f || (f === "void" ? o.status === "void" : o.status !== "void" && (f === "owed" ? o.balance > 0 : o.balance <= 0))));
+  const q = ($("#o-q")?.value || "").trim().toLowerCase(), f = $("#o-f")?.value, m = $("#o-m")?.value;
+  return S.orders.filter((o) => (!q || [o.no, o.byName, o.note, itemsText(o)].join(" ").toLowerCase().includes(q))
+    && (!m || o.method === m) && (!f || (f === "void" ? o.status === "void" : o.status !== "void")));
 }
 RENDER.orders = () => {
   const L = oList(), ok = L.filter((o) => o.status !== "void");
   $("#o-s").textContent = `${range().txt} · ${L.length} sale${L.length === 1 ? "" : "s"} · ${money(sum(ok, (o) => o.total))} (cancelled sales left out of total)`;
-  $("#o-l").innerHTML = L.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th>Customer</th><th class="n">Total</th><th>Payment</th><th>Served by</th><th></th></tr></thead><tbody>
-    ${L.map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fShort(o.at)} · ${esc(o.type || "")}</small></td><td>${esc(itemsText(o))}</td>
-    <td>${esc(o.customer || "Walk-in")}${o.phone ? `<br><small>${esc(o.phone)}</small>` : ""}</td><td class="n">${money(o.total)}</td>
+  $("#o-l").innerHTML = L.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th><th>Served by</th><th></th></tr></thead><tbody>
+    ${L.map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fShort(o.at)}${o.note ? " · " + esc(o.note) : ""}</small></td><td>${esc(itemsText(o))}</td>
+    <td class="n">${money(o.total)}</td>
     <td>${payBadge(o)}<br><small>${esc(payText(o))}</small>${o.status === "void" ? `<br><small>By ${esc(o.voidByName || "")}: ${esc(o.voidReason || "")}</small>` : ""}</td><td>${esc(o.byName || "")}</td>
     <td><div class="row"><button class="btn ghost sm" data-a="r" data-id="${o.id}">Receipt</button>${o.status !== "void" && can("void") ? `<button class="btn danger sm" data-a="v" data-id="${o.id}">Cancel sale</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : empty("No sales match. Change the search or the date range.");
 };
 function voidSale(o) {
   modal({
     title: "Cancel sale " + esc(o.no), submit: "Cancel this sale", danger: true,
-    body: `<div class="note warn">Cancelling puts the food back at the counter and removes ${money(o.total)} from sales. The cancellation is recorded with your name and the time, and the owner can see it.</div>
+    body: `<div class="note warn">Cancelling puts the food back at the counter, the drinks back where they came from, and removes ${money(o.total)} from sales. It is recorded with your name and the time, and the owner can see it. Refund the customer the same way they paid.</div>
       <p>${esc(itemsText(o))}</p>
       <label>Reason<select name="r"><option value="">Choose a reason</option><option>Customer changed their mind</option><option>Wrong item entered</option><option>Entered twice by mistake</option><option>Payment failed</option><option>Other</option></select></label>
       <label>Details<input name="d" maxlength="120" placeholder="Explain briefly"></label>`,
     onSubmit: async (f) => {
       if (!f.r.value) fail("Choose a reason."); if (f.r.value === "Other" && !f.d.value.trim()) fail("Explain the reason.");
       const reason = f.r.value + (f.d.value.trim() ? ": " + f.d.value.trim() : ""), bt = writeBatch(db);
-      bt.update(doc(db, "orders", o.id), { status: "void", voidReason: reason, voidBy: S.u.uid, voidByName: byName(), voidAt: serverTimestamp(), balance: 0 });
+      bt.update(doc(db, "orders", o.id), { status: "void", voidReason: reason, voidBy: S.u.uid, voidByName: byName(), voidAt: serverTimestamp() });
       (o.items || []).forEach((i) => {
         const m = menuItem(i.id); if (!m) return;
         if (m.kind === "cooked") bt.update(doc(db, "menu", m.id), { posQty: increment(i.qty) });
-        if (m.kind === "stock" && m.invId) bt.update(doc(db, "inventory", m.invId), { qty: increment(i.qty * (+m.usePer || 1)) });
+        if (m.kind === "stock" && m.invId && inv(m.invId)) {
+          const q = i.qty * (+m.usePer || 1), upd = { qty: increment(q) };
+          ["fridge", "freezer"].forEach((l) => { if (i.took?.[l]) upd["cold." + l] = increment(i.took[l]); });
+          bt.update(doc(db, "inventory", m.invId), upd);
+        }
       });
       lg(bt, "Cancelled sale", `${o.no} · ${money(o.total)} · ${reason}`);
       await commit(bt); toast("Sale cancelled");
@@ -698,7 +767,7 @@ RENDER.kitchen = () => {
       <td class="n">${money(g)} / ${c ? money(c) : "—"} / <b>${c ? money(g - c) : "set costs"}</b></td></tr>`; }).join("")}</tbody></table>` : empty("No cooked foods on the menu yet. The owner can add them in Admin settings → Menu and prices.");
   $("#k-prod").innerHTML = S.prod.length ? `<table><thead><tr><th>Time</th><th>Food</th><th>Cooked</th><th>Ingredients used</th><th class="n">Cost</th><th class="n">Expected sales</th><th>By</th></tr></thead><tbody>
     ${S.prod.map((p) => `<tr><td>${fShort(p.at)}</td><td><b>${esc(p.name)}</b></td><td>${r2(p.containers)} ${esc(p.container)} = ${r2(p.units)} ${esc(p.unit)}s</td>
-    <td><small>${esc((p.ings || []).map((i) => `${i.name} ${r2(i.qty)} ${i.useUnit}`).join(", "))}</small></td><td class="n">${money(p.cost)}</td><td class="n">${money(p.expected)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No cooking recorded in this period.");
+    <td><small>${esc((p.ings || []).map((i) => `${i.name} ${r2(i.qty)} ${i.useUnit}${i.from && i.from !== "store" ? " (" + LOCN[i.from].toLowerCase() + ")" : ""}`).join(", "))}</small></td><td class="n">${money(p.cost)}</td><td class="n">${money(p.expected)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No cooking recorded in this period.");
   $("#k-trf").innerHTML = S.trf.length ? `<table><thead><tr><th>Time</th><th>Food</th><th class="n">Quantity</th><th class="n">Value</th><th>Sent by</th><th>Received at counter by</th></tr></thead><tbody>
     ${S.trf.map((t) => `<tr><td>${fShort(t.at)}</td><td><b>${esc(t.name)}</b></td><td class="n">${r2(t.units)} ${esc(t.unit)}s${t.containers ? `<br><small>${r2(t.containers)} ${esc(t.container)}</small>` : ""}</td><td class="n">${money(t.value)}</td><td>${esc(t.byName)}</td><td>${esc(t.receiver || "")}</td></tr>`).join("")}</tbody></table>` : empty("Nothing moved to the counter in this period.");
   $("#k-wol").innerHTML = S.wo.length ? `<table><thead><tr><th>Time</th><th>Food</th><th>Type</th><th class="n">Quantity</th><th class="n">Value</th><th>Reason</th><th>By</th></tr></thead><tbody>
@@ -706,6 +775,19 @@ RENDER.kitchen = () => {
     <td class="n">${r2(Math.abs(w.units))}</td><td class="n">${money(Math.abs(w.value))}</td><td>${esc(w.reason)}</td><td>${esc(w.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No write-offs or counts in this period.");
 };
 const ingOpts = (sel) => '<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false && i.cat !== "Drinks").map((i) => opt(i.id, i.name, i.id === sel)).join("");
+const locText = (i) => LOCS.map(([k, n]) => [n, locQ(i, k)]).filter((x, j) => j === 0 || x[1] > 0).map(([n, q]) => `${n}: ${fq(i, q)}`).join(" · ");
+const bestLoc = (i, q = 0) => (LOCS.find(([k]) => locQ(i, k) >= q && locQ(i, k) > 0) || LOCS.find(([k]) => locQ(i, k) > 0) || LOCS[0])[0];
+const cookLine = (id = "", q = "") => `<div class="ln ln5"><label>Item<select name="ii">${ingOpts(id)}</select></label><label><span class="u">Amount</span><input name="iq" type="number" min="0" step="any" value="${q}"></label>
+  <label>Taken from<select name="if">${LOCS.map(([k, n]) => opt(k, n)).join("")}</select></label><span class="hint av" style="align-self:center"></span><button type="button" class="rm" aria-label="Remove ingredient">✕</button></div>`;
+function cookRefresh(f, pick) {
+  $$("#ings .ln", f).forEach((l) => {
+    const i = inv(l.querySelector("select").value), fr = l.querySelector("select[name=if]");
+    l.querySelector(".u").textContent = i ? `Amount (${useUnit(i)})` : "Amount";
+    l.querySelector(".av").textContent = i ? locText(i) : "";
+    if (i && (pick || l.dataset.item !== i.id)) fr.value = bestLoc(i, num(l.querySelector("input[name=iq]").value));
+    l.dataset.item = i ? i.id : "";
+  });
+}
 const ingLine = (id = "", q = "") => `<div class="ln"><label>Item<select name="ii">${ingOpts(id)}</select></label><label><span class="u">Amount</span><input name="iq" type="number" min="0" step="any" value="${q}"></label><span class="hint av" style="align-self:center"></span><button type="button" class="rm" aria-label="Remove ingredient">✕</button></div>`;
 function lineRefresh(f) {
   $$(".ln", f).forEach((l) => {
@@ -721,14 +803,14 @@ function cookDlg() {
     body: `<div class="grid2"><label>Food cooked<select name="m">${C.map((m) => opt(m.id, m.name)).join("")}</select></label>
       <label><span id="ck-c">How many containers?</span><input name="c" type="number" min="0.25" step="0.25" value="1"></label></div>
       <div class="note" id="ck-x" aria-live="polite"></div>
-      <div><h3>Ingredients taken from the store</h3><p class="hint">Filled from this food's recipe. Change any amount to what was really used. It is deducted from Inventory.</p></div>
+      <div><h3>Ingredients used</h3><p class="hint">Filled from this food's recipe. Change any amount to what was really used, and say where it was taken from (store, fridge or freezer). It is deducted from Inventory.</p></div>
       <div class="lines" id="ings"></div><div><button type="button" class="btn ghost sm" id="add-ing">+ Add ingredient</button></div>`,
     onOpen: (f) => {
       const fill = () => {
         const m = menuItem(f.m.value), c = num(f.c.value);
         $("#ck-c").textContent = `How many ${m.container || "cooler"}s?`;
-        $("#ings").innerHTML = (m.recipe || []).map((r) => ingLine(r.inv, r2(r.qty * c))).join("") || ingLine();
-        lineRefresh(f); calc();
+        $("#ings").innerHTML = (m.recipe || []).map((r) => cookLine(r.inv, r2(r.qty * c))).join("") || cookLine();
+        cookRefresh(f, true); calc();
       };
       const calc = () => {
         const m = menuItem(f.m.value), c = num(f.c.value), u = r2(c * (+m.perC || 0));
@@ -736,21 +818,23 @@ function cookDlg() {
         $("#ck-x").innerHTML = `Expected: <b>${u} ${esc(m.unit || "plate")}s</b> (${r2(c)} ${esc(m.container || "cooler")} × ${r2(m.perC || 0)}) · Sales value <b>${money(u * m.price)}</b>${cost ? ` · Ingredient cost ${money(cost)} · Expected gain <b>${money(u * m.price - cost)}</b>` : ""}`;
       };
       f.m.onchange = fill; f.c.oninput = calc; f.c.onchange = fill;
-      $("#add-ing").onclick = () => { $("#ings").insertAdjacentHTML("beforeend", ingLine()); lineRefresh(f); };
+      $("#add-ing").onclick = () => { $("#ings").insertAdjacentHTML("beforeend", cookLine()); cookRefresh(f); };
       $("#ings").onclick = (e) => { if (e.target.closest(".rm")) { e.target.closest(".ln").remove(); calc(); } };
-      $("#ings").onchange = () => { lineRefresh(f); calc(); }; $("#ings").oninput = calc;
+      $("#ings").onchange = (e) => { if (e.target.name !== "if") cookRefresh(f); calc(); }; $("#ings").oninput = calc;
       fill();
     },
     onSubmit: async (f) => {
       const m = menuItem(f.m.value), c = num(f.c.value); if (!(c > 0)) fail("Enter how many containers were cooked.");
       if (!(+m.perC > 0)) fail(`Set how many ${m.unit || "plate"}s one ${m.container || "cooler"} of ${m.name} gives (Admin settings → Menu and prices).`);
       const use = {};
-      $$(".ln", f).forEach((l) => { const id = l.querySelector("select").value, q = num(l.querySelector("input").value); if (id && q > 0) use[id] = (use[id] || 0) + q; });
-      const ings = Object.entries(use).map(([id, q]) => { const i = inv(id); if (q > (+i.qty || 0) + 1e-9) fail(`Not enough ${i.name} in store (have ${fq(i, i.qty || 0)}). Record the purchase or count first.`); return { id, name: i.name, qty: r2(q), useUnit: useUnit(i), cost: Math.round(q * costUse(i)) }; });
+      $$("#ings .ln", f).forEach((l) => { const id = l.querySelector("select").value, q = num(l.querySelector("input[name=iq]").value), fr = l.querySelector("select[name=if]").value; if (id && q > 0) use[id + "|" + fr] = (use[id + "|" + fr] || 0) + q; });
+      const ings = Object.entries(use).map(([k, q]) => { const [id, fr] = k.split("|"), i = inv(id), have = locQ(i, fr);
+        if (q > have + 1e-9) fail(`Not enough ${i.name} in the ${LOCN[fr].toLowerCase()} (has ${fq(i, Math.max(0, have))}). ${locText(i)}. Choose another place, move stock, or record the purchase first.`);
+        return { id, name: i.name, qty: r2(q), useUnit: useUnit(i), from: fr, cost: Math.round(q * costUse(i)) }; });
       if (!ings.length) fail("Add at least one ingredient used.");
       const units = r2(c * m.perC), bt = writeBatch(db);
       bt.set(doc(col("production")), { menuId: m.id, name: m.name, containers: c, container: m.container || "cooler", units, unit: m.unit || "plate", ings, cost: sum(ings, (x) => x.cost), expected: Math.round(units * m.price), ...stamp0() });
-      ings.forEach((x) => bt.update(doc(db, "inventory", x.id), { qty: increment(-x.qty) }));
+      ings.forEach((x) => bt.update(doc(db, "inventory", x.id), takeOut(inv(x.id), x.qty, x.from).upd));
       bt.update(doc(db, "menu", m.id), { kitchenQty: increment(units) });
       await commit(bt); toast(`${units} ${m.unit || "plate"}s of ${m.name} added to the kitchen`);
     }
@@ -830,72 +914,148 @@ function countDlg() {
    INVENTORY
    ===================================================================== */
 SHELL.inventory = () => {
-  $("#p-inventory").innerHTML = `<div class="ph"><input type="search" id="i-q" placeholder="Search items, e.g. rice, onions, Maggi" style="max-width:380px" aria-label="Search inventory">
-    <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All items</option><option value="low">Low or finished</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
-    <span class="sp"></span>${can("inventory") || can("purchases") ? '<button class="btn" id="i-add">+ Add item</button>' : ""}</div>
-    <div class="kpis" id="i-k"></div><div class="card"><div class="tw" id="i-l"></div></div>`;
+  const mv = can("inventory") || can("kitchen");
+  $("#p-inventory").innerHTML = `<div class="ph"><input type="search" id="i-q" placeholder="Search items, e.g. rice, onions, Maggi, Heineken" style="max-width:380px" aria-label="Search inventory">
+    <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All items</option><option value="low">Low or finished</option><option value="cold">In fridge or freezer</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
+    <span class="sp"></span>${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn" id="i-add">+ Add item</button>' : ""}</div>
+    <div class="kpis" id="i-k"></div>
+    <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Anything moved to the fridge or freezer is taken off the store figure, so the total never changes when stock is moved.</p><div class="tw" id="i-l"></div></div>
+    <div class="card"><h2>Stock movements</h2><p class="mute" id="i-mt" style="margin:-.5rem 0 1rem"></p><div class="tw" id="i-m"></div></div>`;
   $("#i-q").oninput = RENDER.inventory; $("#i-f").onchange = RENDER.inventory;
   $("#i-add") && ($("#i-add").onclick = () => invDlg());
-  $("#i-l").onclick = (e) => { const t = e.target.closest("button"); if (!t) return; const i = inv(t.dataset.id); if (t.dataset.a === "e") invDlg(i); if (t.dataset.a === "c") adjDlg(i); };
+  $("#i-mv") && ($("#i-mv").onclick = () => moveStockDlg());
+  $("#i-l").onclick = (e) => { const t = e.target.closest("button"); if (!t) return; const i = inv(t.dataset.id); if (t.dataset.a === "e") invDlg(i); if (t.dataset.a === "c") adjDlg(i); if (t.dataset.a === "m") moveStockDlg(i); };
 };
 RENDER.inventory = () => {
   const q = $("#i-q").value.trim().toLowerCase(), f = $("#i-f").value;
-  const L = S.inv.filter((i) => (f === "hidden" ? i.active === false : i.active !== false) && (!q || i.name.toLowerCase().includes(q)) && (!f || f === "hidden" || (f === "low" ? isLow(i) : i.cat === f)));
+  const L = S.inv.filter((i) => (f === "hidden" ? i.active === false : i.active !== false) && (!q || i.name.toLowerCase().includes(q))
+    && (!f || f === "hidden" || (f === "low" ? isLow(i) : f === "cold" ? locQ(i, "fridge") + locQ(i, "freezer") > 0 : i.cat === f)));
   const act = S.inv.filter((i) => i.active !== false), val = sum(act, (i) => (i.qty || 0) * costUse(i)), low = act.filter(isLow).length;
-  $("#i-k").innerHTML = kpi("Items tracked", act.length, "") + kpi("Value in store", money(val), "At last purchase cost") + kpi("Low or finished", low, low ? "Buy soon" : "All fine");
-  const ed = can("inventory");
-  $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th><th>Category</th><th>In store</th><th>Alert when at</th><th class="n">Cost</th><th class="n">Value</th><th>Status</th>${ed ? "<th></th>" : ""}</tr></thead><tbody>
-    ${L.map((i) => `<tr><td><b>${esc(i.name)}</b>${per(i) > 1 ? `<br><small>1 ${esc(i.unit)} = ${r2(per(i))} ${esc(i.useUnit)}</small>` : ""}</td><td>${esc(i.cat || "")}</td><td><b>${esc(fq(i, i.qty || 0))}</b></td>
-      <td>${r2(i.reorder || 0)} ${esc(i.unit)}</td><td class="n">${i.cost ? money(i.cost) + `<br><small>per ${esc(i.unit)}</small>` : "—"}</td><td class="n">${money((i.qty || 0) * costUse(i))}</td>
+  const cold = act.filter((i) => locQ(i, "fridge") + locQ(i, "freezer") > 0).length;
+  $("#i-k").innerHTML = kpi("Items tracked", act.length, "") + kpi("Value in stock", money(val), "At last purchase cost") + kpi("Low or finished", low, low ? "Restock soon" : "All fine") + kpi("Items in fridge or freezer", cold, "");
+  const ed = can("inventory"), mv = ed || can("kitchen"), cell = (i, l) => { const v = locQ(i, l); return v ? esc(fq(i, v)) : '<span class="mute">—</span>'; };
+  $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th><th>Store</th><th>Fridge</th><th>Freezer</th><th>Total</th><th>Alert at</th><th>Status</th>${mv ? "<th></th>" : ""}</tr></thead><tbody>
+    ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
+      <td>${cell(i, "store")}</td><td>${cell(i, "fridge")}</td><td>${cell(i, "freezer")}</td><td><b>${esc(fq(i, i.qty || 0))}</b><br><small>${money((i.qty || 0) * costUse(i))}</small></td>
+      <td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">Not set</span>'}</td>
       <td>${(i.qty || 0) <= 0 ? '<span class="b bad">Finished</span>' : isLow(i) ? '<span class="b warn">Low</span>' : '<span class="b ok">OK</span>'}</td>
-      ${ed ? `<td><div class="row"><button class="btn ghost sm" data-a="e" data-id="${i.id}">Edit</button><button class="btn ghost sm" data-a="c" data-id="${i.id}">Count</button></div></td>` : ""}</tr>`).join("")}</tbody></table>` : empty("No items match.");
+      ${mv ? `<td><div class="row"><button class="btn ghost sm" data-a="m" data-id="${i.id}">Move</button>${ed ? `<button class="btn ghost sm" data-a="c" data-id="${i.id}">Count</button><button class="btn ghost sm" data-a="e" data-id="${i.id}">Edit</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>` : empty("No items match.");
+  $("#i-mt").textContent = range().txt;
+  $("#i-m").innerHTML = S.mov.length ? `<table><thead><tr><th>Time</th><th>Item</th><th>Movement</th><th class="n">Quantity</th><th>Note</th><th>By</th></tr></thead><tbody>
+    ${S.mov.map((m) => `<tr><td>${fShort(m.at)}</td><td><b>${esc(m.name)}</b></td><td><span class="mv"><span class="b grey">${esc(LOCN[m.from] || m.from)}</span><span class="arrow" aria-label="to">→</span><span class="b info">${esc(LOCN[m.to] || m.to)}</span></span></td>
+    <td class="n">${esc(m.text || r2(m.qty))}</td><td>${esc(m.note || "")}</td><td>${esc(m.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No stock moved between store, fridge and freezer in this period.");
 };
-const unitList = () => `<datalist id="units">${UNITS.map((u) => `<option value="${u}">`).join("")}</datalist>`;
+// Unit picker: a dropdown of common kitchen measures, with "Other" for anything else
+const unitSel = (name, val, none) => { const known = UNITS.includes(val) || !val;
+  return `<select name="${name}">${none ? opt("", none, !val) : ""}${UNITS.map((u) => opt(u, u, u === val)).join("")}${!known ? opt(val, val, true) : ""}${opt("__other", "Other (type it)…")}</select><input name="${name}_o" maxlength="20" placeholder="Type the unit" hidden style="margin-top:.4rem">`; };
+const unitVal = (f, name) => f[name].value === "__other" ? f[name + "_o"].value.trim() : f[name].value;
+const unitOther = (f, names) => names.forEach((n) => { const o = f[n + "_o"]; o.hidden = f[n].value !== "__other"; if (!o.hidden) o.focus(); });
 function invDlg(i) {
-  const n = !i; i = i || { cat: "Food stuff", unit: "bag", useUnit: "", per: 1, reorder: 0, cost: 0 };
+  const n = !i; i = i || { cat: "Food stuff", unit: "bag", useUnit: "", per: 1, cost: 0 };
+  const hasSmall = per(i) > 1 && i.useUnit && i.useUnit !== i.unit, lowSmall = hasSmall && lowAt(i) % per(i) !== 0;
   modal({
-    title: n ? "Add kitchen or store item" : "Edit " + esc(i.name),
-    body: `${unitList()}<label>Item name<input name="n" maxlength="60" value="${esc(i.name || "")}" required placeholder="e.g. Rice, Onions, Maggi"></label>
+    title: n ? "Add item" : "Edit " + esc(i.name),
+    body: `<label>Item name<input name="n" maxlength="60" value="${esc(i.name || "")}" required placeholder="e.g. Beans, Onions, Heineken"></label>
       <label>Category<select name="c">${INV_CATS.map((c) => opt(c, c, c === i.cat)).join("")}</select></label>
-      <div class="grid2"><label>Bought in (unit)<input name="u" list="units" value="${esc(i.unit)}" required placeholder="bag"></label>
-      <label>Used in the kitchen by <span class="hint">(smaller unit, optional)</span><input name="uu" list="units" value="${esc(i.useUnit && i.useUnit !== i.unit ? i.useUnit : "")}" placeholder="paint"></label></div>
-      <label id="pl">How many <span class="uu">smaller units</span> in 1 <span class="ub">unit</span>?<input name="p" type="number" min="1" step="any" value="${r2(per(i))}"></label>
-      <div class="grid2"><label>Warn me when stock falls to (in <span class="ub">unit</span>s)<input name="r" type="number" min="0" step="any" value="${r2(i.reorder || 0)}"></label>
-      <label>Cost per <span class="ub">unit</span> (₦)<input name="k" type="number" min="0" step="1" value="${Math.round(i.cost || 0) || ""}"></label></div>
-      ${n ? `<label>Quantity in store now (in <span class="ub">unit</span>s)<input name="q" type="number" min="0" step="any" value="0"></label>` : `<p class="hint">To change the quantity, use <b>Count</b> so the change is recorded.</p><label style="display:flex;gap:.6rem;font-weight:400"><input type="checkbox" name="h"${i.active === false ? " checked" : ""}> Hide this item (no longer used)</label>`}`,
-    onOpen: (f) => { const up = () => { $$(".ub", f).forEach((e) => (e.textContent = f.u.value || "unit")); $$(".uu", f).forEach((e) => (e.textContent = f.uu.value || "smaller units")); $("#pl").hidden = !f.uu.value.trim() || f.uu.value.trim() === f.u.value.trim(); }; f.u.oninput = up; f.uu.oninput = up; up(); },
+      <div class="grid2"><label>Usually bought in${unitSel("u", i.unit)}</label>
+      <label>Smaller unit used in the kitchen or bar ${unitSel("uu", hasSmall ? i.useUnit : "", "None (same as bought)")}</label></div>
+      <label id="pl">How many <span class="uu"></span> in 1 <span class="ub"></span>?<input name="p" type="number" min="1" step="any" value="${r2(per(i))}"></label>
+      <p class="hint">Example: 1 bag of beans = 12 paints; 1 crate of Heineken = 12 bottles. Purchases and counts can then use either unit, and the system converts.</p>
+      <div class="grid2"><label>Alert me when stock falls to<input name="r" type="number" min="0" step="any" value="${lowAt(i) ? r2(lowSmall ? lowAt(i) : lowAt(i) / per(i)) : ""}" placeholder="e.g. 4"></label>
+        <label>Alert unit<select name="ru"></select></label></div>
+      <label>Cost per <span class="ub"></span> (₦)<input name="k" type="number" min="0" step="1" value="${Math.round(i.cost || 0) || ""}"></label>
+      ${n ? `<div class="grid2"><label>Quantity you have now<input name="q" type="number" min="0" step="any" value="0"></label><label>Kept in<select name="ql">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label></div>`
+        : `<p class="hint">To change the quantity, use <b>Count</b> so the change is recorded.</p><label style="display:flex;gap:.6rem;font-weight:400"><input type="checkbox" name="h"${i.active === false ? " checked" : ""}> Hide this item (no longer used)</label>`}`,
+    onOpen: (f) => {
+      const up = (e) => {
+        if (e && (e.target.name === "u" || e.target.name === "uu")) unitOther(f, [e.target.name]);
+        const u = unitVal(f, "u") || "unit", uu = unitVal(f, "uu"), two = uu && uu !== u;
+        $$(".ub", f).forEach((x) => (x.textContent = u)); $$(".uu", f).forEach((x) => (x.textContent = pl(uu || "smaller unit", 2)));
+        $("#pl").hidden = !two;
+        const cur = f.ru.value || (lowSmall ? "small" : "big");
+        f.ru.innerHTML = opt("big", pl(u, 2), cur === "big") + (two ? opt("small", pl(uu, 2), cur === "small") : "");
+      };
+      f.onchange = up; f.oninput = (e) => { if (e.target.name.endsWith("_o")) up(); }; up();
+    },
     onSubmit: async (f) => {
-      const name = f.n.value.trim(), u = f.u.value.trim(); let uu = f.uu.value.trim(), p = num(f.p.value);
+      const name = f.n.value.trim(), u = unitVal(f, "u"); let uu = unitVal(f, "uu"), p = num(f.p.value);
       if (!name || !u) fail("Enter the item name and the unit it is bought in.");
-      if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) fail("Enter how many smaller units are in one " + u + ".");
-      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, reorder: num(f.r.value), cost: Math.round(num(f.k.value)) };
+      if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) fail("Enter how many " + pl(uu, 2) + " are in one " + u + ".");
+      const low = r2(num(f.r.value) * (f.ru.value === "small" ? 1 : p));
+      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)) };
       if (n && S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) fail("An item with this name already exists.");
       const bt = writeBatch(db);
-      if (n) { const ref = doc(col("inventory")); bt.set(ref, { ...d, qty: r2(num(f.q.value) * p), active: true }); lg(bt, "Added inventory item", `${name} · opening ${num(f.q.value)} ${u}`); }
+      if (n) { const q = r2(num(f.q.value) * p), cold = { fridge: f.ql.value === "fridge" ? q : 0, freezer: f.ql.value === "freezer" ? q : 0 };
+        bt.set(doc(col("inventory")), { ...d, qty: q, cold, active: true }); lg(bt, "Added inventory item", `${name} · opening ${num(f.q.value)} ${u} in ${LOCN[f.ql.value]}`); }
       else { bt.update(doc(db, "inventory", i.id), { ...d, active: !f.h.checked }); lg(bt, "Edited inventory item", name); }
       await commit(bt); toast("Saved");
     }
   });
 }
+// Count one place (store, fridge or freezer) and record any difference
 function adjDlg(i) {
-  const two = per(i) > 1 && i.useUnit !== i.unit, cur = i.qty || 0, w = Math.floor(cur / per(i) + 1e-9);
+  const two = per(i) > 1 && i.useUnit !== i.unit;
+  const split = (q) => { const w = two ? Math.floor(q / per(i) + 1e-9) : r2(q); return [w, two ? r2(q - w * per(i)) : 0]; };
   modal({
     title: "Count " + esc(i.name),
-    body: `<p>System says: <b>${esc(fq(i, cur))}</b></p>
-      <div class="grid2"><label>Counted: full ${esc(i.unit)}s<input name="a" type="number" min="0" step="any" value="${two ? w : r2(cur)}"></label>
-      ${two ? `<label>plus ${esc(i.useUnit)}s<input name="b" type="number" min="0" step="any" value="${r2(cur - w * per(i))}"></label>` : ""}</div>
+    body: `<p class="mute">${esc(locText(i))} · Total ${esc(fq(i, i.qty || 0))}</p>
+      <label>Place you counted<select name="l">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label>
+      <div class="grid2"><label>Full ${esc(pl(i.unit, 2))}<input name="a" type="number" min="0" step="any"></label>
+      ${two ? `<label>plus ${esc(pl(i.useUnit, 2))}<input name="b" type="number" min="0" step="any"></label>` : ""}</div>
       <label>Reason<select name="r"><option>Routine stock count</option><option>Damaged or spoilt</option><option>Expired</option><option>Found extra</option><option>Correction of wrong entry</option><option>Other</option></select></label>
       <label>Details<input name="d" maxlength="120"></label><div class="note" id="aj-x"></div>`,
-    onOpen: (f) => { const up = () => { const nq = num(f.a.value) * per(i) + (two ? num(f.b.value) : 0), d = r2(nq - cur); $("#aj-x").textContent = d ? `Difference: ${d > 0 ? "+" : ""}${fq(i, d)} (${money(d * costUse(i))})` : "No difference"; }; f.oninput = up; up(); },
+    onOpen: (f) => {
+      const fill = () => { const [w, r] = split(Math.max(0, locQ(i, f.l.value))); f.a.value = w; if (two) f.b.value = r; up(); };
+      const up = () => { const have = locQ(i, f.l.value), nq = num(f.a.value) * (two ? per(i) : 1) + (two ? num(f.b.value) : 0), d = r2(nq - have);
+        $("#aj-x").textContent = `System says ${fq(i, Math.max(0, have))} in the ${LOCN[f.l.value].toLowerCase()}. ` + (d ? `Difference: ${d > 0 ? "+" : ""}${fq(i, d)} (${money(d * costUse(i))})` : "No difference."); };
+      f.l.onchange = fill; f.oninput = up; fill();
+    },
     onSubmit: async (f) => {
-      const nq = r2(num(f.a.value) * per(i) + (two ? num(f.b.value) : 0)), d = r2(nq - cur);
-      if (!d) return toast("No change.");
+      const l = f.l.value, have = locQ(i, l), nq = r2(num(f.a.value) * (two ? per(i) : 1) + (two ? num(f.b.value) : 0)), d = r2(nq - have);
+      if (!d) { toast("No change."); return; }
       if (f.r.value === "Other" && !f.d.value.trim()) fail("Explain the reason.");
-      const bt = writeBatch(db), reason = f.r.value + (f.d.value.trim() ? ": " + f.d.value.trim() : "");
-      bt.set(doc(col("adjustments")), { invId: i.id, name: i.name, before: cur, after: nq, diff: d, useUnit: useUnit(i), value: Math.round(d * costUse(i)), reason, ...stamp0() });
-      bt.update(doc(db, "inventory", i.id), { qty: nq });
-      lg(bt, "Stock count changed", `${i.name}: ${fq(i, cur)} → ${fq(i, nq)} · ${reason}`);
+      const bt = writeBatch(db), reason = f.r.value + (f.d.value.trim() ? ": " + f.d.value.trim() : "") + ` (${LOCN[l]})`;
+      const upd = { qty: r2((+i.qty || 0) + d) }; if (l !== "store") upd["cold." + l] = nq;
+      bt.set(doc(col("adjustments")), { invId: i.id, name: i.name, loc: l, before: have, after: nq, diff: d, useUnit: useUnit(i), value: Math.round(d * costUse(i)), reason, ...stamp0() });
+      bt.update(doc(db, "inventory", i.id), upd);
+      lg(bt, "Stock count changed", `${i.name} in ${LOCN[l]}: ${fq(i, Math.max(0, have))} → ${fq(i, nq)} · ${reason}`);
       await commit(bt); toast("Count saved");
+    }
+  });
+}
+// Move stock between store, fridge and freezer. The total stays the same.
+function moveStockDlg(i0) {
+  const L = S.inv.filter((i) => i.active !== false && (+i.qty || 0) > 0); if (!L.length) return toast("There is no stock to move.", true);
+  modal({
+    title: "Move stock",
+    body: `<label>Item<select name="i">${L.map((i) => opt(i.id, i.name, i0 && i.id === i0.id)).join("")}</select></label>
+      <div class="mvrow"><label>From<select name="fr">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label><span class="arrow big" aria-hidden="true">→</span>
+      <label>To<select name="to">${LOCS.map(([k, v]) => opt(k, v, k === "freezer")).join("")}</select></label></div>
+      <div class="grid2"><label>Quantity<input name="q" type="number" min="0" step="any"></label><label>Unit<select name="u"></select></label></div>
+      <label>Note <span class="hint">(optional)</span><input name="n" maxlength="100" placeholder="e.g. Chill for evening service"></label>
+      <div class="mvsum" id="mv-x" aria-live="polite"></div>`,
+    onOpen: (f) => {
+      const item = () => inv(f.i.value);
+      const setI = () => { const i = item(); f.u.innerHTML = unitsOf(i).map(([u, m], j) => opt(j, pl(u, 2))).join(""); f.u.value = unitsOf(i).length > 1 ? "1" : "0";
+        if (locQ(i, f.fr.value) <= 0) f.fr.value = bestLoc(i); if (f.to.value === f.fr.value) f.to.value = f.fr.value === "store" ? (i.cat === "Drinks" ? "fridge" : "freezer") : "store"; up(); };
+      const up = () => {
+        const i = item(), q = num(f.q.value) * unitsOf(i)[+f.u.value][1], fr = f.fr.value, to = f.to.value;
+        const box = (l, after) => `<div class="loc${l === fr ? " out" : l === to ? " in" : ""}"><small>${LOCN[l]}</small><b>${esc(fq(i, Math.max(0, after)))}</b>${l === fr && q ? `<span>−${esc(fq(i, q))}</span>` : l === to && q ? `<span>+${esc(fq(i, q))}</span>` : "<span>&nbsp;</span>"}</div>`;
+        $("#mv-x").innerHTML = `<p class="mute" style="margin-bottom:.6rem">After the move:</p><div class="locs">${LOCS.map(([l]) => box(l, locQ(i, l) - (l === fr ? q : 0) + (l === to && fr !== to ? q : 0))).join("")}</div>
+          ${fr === to ? '<p class="err">Choose two different places.</p>' : q > locQ(i, fr) + 1e-9 ? `<p class="err">Only ${esc(fq(i, Math.max(0, locQ(i, fr))))} in the ${LOCN[fr].toLowerCase()}.</p>` : ""}`;
+      };
+      f.i.onchange = setI; f.fr.onchange = up; f.to.onchange = up; f.u.onchange = up; f.q.oninput = up; setI();
+    },
+    onSubmit: async (f) => {
+      const i = inv(f.i.value), [u, m] = unitsOf(i)[+f.u.value], qn = num(f.q.value), q = r2(qn * m), fr = f.fr.value, to = f.to.value;
+      if (fr === to) fail("Choose two different places."); if (!(q > 0)) fail("Enter the quantity moved.");
+      if (q > locQ(i, fr) + 1e-9) fail(`Only ${fq(i, Math.max(0, locQ(i, fr)))} in the ${LOCN[fr].toLowerCase()}.`);
+      const bt = writeBatch(db), upd = {};
+      if (fr !== "store") upd["cold." + fr] = increment(-q);
+      if (to !== "store") upd["cold." + to] = increment(q);
+      bt.update(doc(db, "inventory", i.id), upd);
+      bt.set(doc(col("moves")), { invId: i.id, name: i.name, from: fr, to, qty: q, useUnit: useUnit(i), text: fq(i, q), note: f.n.value.trim(), ...stamp0() });
+      await commit(bt); toast(`${fq(i, q)} of ${i.name} moved: ${LOCN[fr]} → ${LOCN[to]}`);
     }
   });
 }
@@ -903,46 +1063,116 @@ function adjDlg(i) {
 /* =====================================================================
    PURCHASES
    ===================================================================== */
+// Paying suppliers and expenses: one method, or two methods with an amount each
+const outPayBox = () => `<div class="grid2"><label>Paid by<select name="pm">${OUTPAY.map((m) => opt(m[0], m[1])).join("")}</select></label></div>
+  <div class="grid2" data-op2 hidden><label><span class="a1"></span> amount (₦)<input name="p1" type="number" min="0" step="1"></label><label><span class="a2"></span> amount (₦)<input name="p2" type="number" min="0" step="1"></label></div>`;
+function outPayWire(f, totalFn) {
+  const up = () => { const m = OUTPAY.find((x) => x[0] === f.pm.value), two = m[2].length === 2; $("[data-op2]", f).hidden = !two;
+    if (two) { $(".a1", f).textContent = PLAB[m[2][0]]; $(".a2", f).textContent = PLAB[m[2][1]]; f.p1.focus(); } };
+  f.pm.addEventListener("change", up);
+  f.p1.addEventListener("input", () => { f.p2.value = Math.max(0, Math.round(totalFn()) - Math.round(num(f.p1.value))) || ""; });
+  up();
+}
+function outPayRead(f, total) {
+  const m = OUTPAY.find((x) => x[0] === f.pm.value), pay = { cash: 0, pos: 0, transfer: 0 };
+  if (m[2].length === 1) pay[m[2][0]] = total;
+  else { const a = Math.round(num(f.p1.value)), b = Math.round(num(f.p2.value));
+    if (a + b !== total) fail(`${PLAB[m[2][0]]} ${money(a)} + ${PLAB[m[2][1]]} ${money(b)} = ${money(a + b)}, but the total is ${money(total)}.`);
+    pay[m[2][0]] = a; pay[m[2][1]] = b; }
+  return { method: m[1], pay };
+}
+const payOutText = (x) => x.pay ? ["cash", "pos", "transfer"].filter((k) => x.pay[k] > 0).map((k) => `${PLAB[k]} ${money(x.pay[k])}`).join(" + ") : esc(x.method || "");
+
+/* =====================================================================
+   PURCHASES
+   ===================================================================== */
 SHELL.purchases = () => {
   $("#p-purchases").innerHTML = `<div class="ph"><p class="mute" id="pu-s"></p><span class="sp"></span><button class="btn" id="pu-n">+ New purchase</button></div>
-    <div class="card"><div class="tw" id="pu-l"></div></div>`;
+    <div class="card" id="pu-pc"><h2>Paid, waiting for delivery</h2><p class="mute" style="margin:-.5rem 0 1rem">Goods you have paid for but not received. They are not in Inventory until you press Receive.</p><div class="tw" id="pu-p"></div></div>
+    <div class="card"><h2>Purchases</h2><div class="tw" id="pu-l"></div></div>`;
   $("#pu-n").onclick = purDlg;
+  $("#pu-p").onclick = (e) => { const b = e.target.closest("[data-id]"); if (b) receiveDlg(S.pend.find((x) => x.id === b.dataset.id)); };
 };
+const purItems = (p) => (p.items || []).map((i) => `${r2(i.qty)} ${pl(i.unit, i.qty)} ${i.name} @ ${money(i.cost)}${i.to && i.to !== "store" ? " → " + LOCN[i.to].toLowerCase() : ""}`).join(", ");
 RENDER.purchases = () => {
   $("#pu-s").textContent = `${range().txt} · ${S.pur.length} purchase${S.pur.length === 1 ? "" : "s"} · ${money(sum(S.pur, (p) => p.total))}`;
-  $("#pu-l").innerHTML = S.pur.length ? `<table><thead><tr><th>Time</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th>Paid by</th><th>Recorded by</th></tr></thead><tbody>
-    ${S.pur.map((p) => `<tr><td>${fShort(p.at)}</td><td><b>${esc(p.supplier || "")}</b></td><td>${esc((p.items || []).map((i) => `${r2(i.qty)} ${i.unit} ${i.name} @ ${money(i.cost)}`).join(", "))}${p.note ? `<br><small>${esc(p.note)}</small>` : ""}</td>
-    <td class="n">${money(p.total)}</td><td>${esc(p.method)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No purchases recorded in this period.");
+  $("#pu-pc").hidden = !S.pend.length;
+  $("#pu-p").innerHTML = S.pend.length ? `<table><thead><tr><th>Paid on</th><th>Supplier</th><th>Items</th><th class="n">Paid</th><th>Waiting</th><th></th></tr></thead><tbody>
+    ${S.pend.map((p) => { const d = Math.floor((Date.now() - p.at) / 864e5); return `<tr><td>${fShort(p.at)}</td><td><b>${esc(p.supplier)}</b></td><td>${esc(purItems(p))}</td><td class="n">${money(p.total)}<br><small>${payOutText(p)}</small></td>
+      <td>${d >= 2 ? `<span class="b bad">${d} days</span>` : d + " day" + (d === 1 ? "" : "s")}</td><td>${can("purchases") ? `<button class="btn sm" data-id="${p.id}">Receive</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : "";
+  const st = (p) => p.status === "pending" ? '<span class="b warn">Waiting for delivery</span>' : p.short > 0 ? `<span class="b bad">Short by ${money(p.short)}</span>` : '<span class="b ok">Received</span>';
+  $("#pu-l").innerHTML = S.pur.length ? `<table><thead><tr><th>Time</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th>Paid by</th><th>Status</th><th>Recorded by</th></tr></thead><tbody>
+    ${S.pur.map((p) => `<tr><td>${fShort(p.at)}</td><td><b>${esc(p.supplier || "")}</b></td><td>${esc(purItems(p))}${p.note ? `<br><small>${esc(p.note)}</small>` : ""}${p.receivedByName ? `<br><small>Received by ${esc(p.receivedByName)}${p.shortNote ? ": " + esc(p.shortNote) : ""}</small>` : ""}</td>
+    <td class="n">${money(p.total)}</td><td>${payOutText(p)}</td><td>${st(p)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No purchases recorded in this period.");
 };
-const purLine = () => `<div class="ln"><label>Item<select name="pi">${'<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name)).join("")}</select></label>
-  <label><span class="u">Quantity</span><input name="pq" type="number" min="0" step="any"></label><label><span class="c">Cost each (₦)</span><input name="pc" type="number" min="0" step="1"></label><button type="button" class="rm" aria-label="Remove line">✕</button></div>`;
+const purLine = () => `<div class="ln ln6"><label>Item<select name="pi">${'<option value="">Choose item</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name)).join("")}</select></label>
+  <label>Quantity<input name="pq" type="number" min="0" step="any"></label><label>Unit<select name="pu"></select></label>
+  <label>Cost per unit (₦)<input name="pc" type="number" min="0" step="1"></label><label>Put in<select name="pt">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label><button type="button" class="rm" aria-label="Remove line">✕</button></div>`;
+const lineItems = (f) => $$("#pls .ln", f).map((l) => { const i = inv(l.querySelector("[name=pi]").value); if (!i) return null; const q = num(l.querySelector("[name=pq]").value); if (!(q > 0)) return null;
+  const [u, m] = unitsOf(i)[+l.querySelector("[name=pu]").value || 0], c = Math.round(num(l.querySelector("[name=pc]").value));
+  return { id: i.id, name: i.name, qty: r2(q), unit: u, mult: m, cost: c, total: Math.round(q * c), to: l.querySelector("[name=pt]").value }; }).filter(Boolean);
+// Put received goods into Inventory (and update the item's latest cost)
+function stockIn(bt, items, qtys) {
+  items.forEach((x, k) => {
+    const i = inv(x.id), q = r2((qtys ? qtys[k] : x.qty) * x.mult); if (!i || !(q > 0)) return;
+    const upd = { qty: increment(q) }; if (x.to && x.to !== "store") upd["cold." + x.to] = increment(q);
+    if (x.cost) upd.cost = Math.round(x.cost * per(i) / x.mult);
+    bt.update(doc(db, "inventory", i.id), upd);
+  });
+}
 function purDlg() {
   if (!S.inv.length) return toast("Add inventory items first.", true);
   modal({
     title: "New purchase", submit: "Save purchase", wide: true,
-    body: `<div class="grid2"><label>Supplier<input name="s" maxlength="80" required placeholder="e.g. Mama Nkechi, Mile 3 market"></label><label>Paid by<select name="m">${PAYVIA.map((p) => opt(p)).join("")}</select></label></div>
+    body: `<label>Supplier<input name="s" maxlength="80" required placeholder="e.g. Mama Nkechi, Mile 3 market"></label>
       <div class="lines" id="pls">${purLine()}</div><div><button type="button" class="btn ghost sm" id="pl-a">+ Add another item</button></div>
-      <label>Note <span class="hint">(optional)</span><input name="n" maxlength="120"></label><div class="sum"><div class="big"><span>Total</span><span id="pl-t">₦0</span></div></div>
-      <p class="hint">Items go into Inventory straight away, and the cost you enter becomes the item's latest cost.</p>`,
+      <p class="hint">Buy in any unit the item has: bags or paints, crates or bottles. The system converts for you. Fish and drinks can go straight into the freezer or fridge.</p>
+      <div class="sum"><div class="big"><span>Total</span><span id="pl-t">₦0</span></div></div>
+      ${outPayBox()}
+      <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.4rem">Have the goods arrived?</legend>
+        <div class="methods"><label><input type="radio" name="dv" value="yes" checked><span>Yes, received now</span></label><label><input type="radio" name="dv" value="no"><span>Paid, waiting for delivery</span></label></div></fieldset>
+      <label>Note <span class="hint">(optional)</span><input name="n" maxlength="120"></label>`,
     onOpen: (f) => {
-      const up = () => {
-        let t = 0; $$(".ln", f).forEach((l) => { const i = inv(l.querySelector("select").value), [q, c] = $$("input", l);
-          l.querySelector(".u").textContent = i ? `Quantity (${i.unit})` : "Quantity"; l.querySelector(".c").textContent = i ? `Cost per ${i.unit} (₦)` : "Cost each (₦)";
-          if (i && c.value === "" && document.activeElement !== c && i.cost) c.value = i.cost; t += num(q.value) * num(c.value); });
-        $("#pl-t").textContent = money(t);
+      const up = (e) => {
+        $$("#pls .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value), us = l.querySelector("[name=pu]"), c = l.querySelector("[name=pc]");
+          if (i && l.dataset.item !== i.id) { us.innerHTML = unitsOf(i).map(([u], j) => opt(j, pl(u, 2))).join(""); l.dataset.item = i.id; c.value = i.cost || ""; l.querySelector("[name=pt]").value = "store"; l.dataset.u = "0"; }
+          if (i && e?.target === us) { const [, m0] = unitsOf(i)[+l.dataset.u || 0], [, m1] = unitsOf(i)[+us.value]; if (num(c.value)) c.value = Math.round(num(c.value) * m1 / m0); l.dataset.u = us.value; }
+          if (!i) us.innerHTML = ""; });
+        $("#pl-t").textContent = money(sum(lineItems(f), (x) => x.total));
       };
-      $("#pl-a").onclick = () => { $("#pls").insertAdjacentHTML("beforeend", purLine()); up(); };
-      $("#pls").onclick = (e) => { if (e.target.closest(".rm") && $$(".ln", f).length > 1) { e.target.closest(".ln").remove(); up(); } };
-      f.oninput = up; f.onchange = up; up();
+      $("#pl-a").onclick = () => { $("#pls").insertAdjacentHTML("beforeend", purLine()); up(); $$("#pls .ln select", f).slice(-1)[0]?.closest(".ln").querySelector("select").focus(); };
+      $("#pls").onclick = (e) => { if (e.target.closest(".rm") && $$("#pls .ln", f).length > 1) { e.target.closest(".ln").remove(); up(); } };
+      $("#pls").addEventListener("change", up); $("#pls").addEventListener("input", up);
+      outPayWire(f, () => sum(lineItems(f), (x) => x.total)); up();
     },
     onSubmit: async (f) => {
       const sup = f.s.value.trim(); if (!sup) fail("Enter the supplier.");
-      const items = $$(".ln", f).map((l) => { const i = inv(l.querySelector("select").value), [q, c] = $$("input", l); return i && num(q.value) > 0 ? { id: i.id, name: i.name, unit: i.unit, qty: r2(num(q.value)), cost: Math.round(num(c.value)), per: per(i) } : null; }).filter(Boolean);
-      if (!items.length) fail("Add at least one item with a quantity.");
-      const bt = writeBatch(db), total = sum(items, (x) => x.qty * x.cost);
-      bt.set(doc(col("purchases")), { supplier: sup, method: f.m.value, items: items.map(({ per: _, ...x }) => ({ ...x, total: Math.round(x.qty * x.cost) })), total: Math.round(total), note: f.n.value.trim(), ...stamp0() });
-      items.forEach((x) => bt.update(doc(db, "inventory", x.id), x.cost ? { qty: increment(r2(x.qty * x.per)), cost: x.cost } : { qty: increment(r2(x.qty * x.per)) }));
-      await commit(bt); toast("Purchase saved and added to inventory");
+      const items = lineItems(f); if (!items.length) fail("Add at least one item with a quantity.");
+      const total = sum(items, (x) => x.total), pay = outPayRead(f, total), got = f.dv.value === "yes";
+      const bt = writeBatch(db);
+      bt.set(doc(col("purchases")), { supplier: sup, ...pay, items, total, note: f.n.value.trim(), status: got ? "received" : "pending", short: 0, ...stamp0() });
+      if (got) stockIn(bt, items);
+      await commit(bt); toast(got ? "Purchase saved and added to inventory" : "Purchase saved. Press Receive when the goods arrive.");
+    }
+  });
+}
+function receiveDlg(p) {
+  if (!p) return;
+  modal({
+    title: "Receive goods from " + esc(p.supplier), submit: "Add to inventory", wide: true,
+    body: `<p class="mute">Paid ${money(p.total)} on ${fDT(p.at)}. Count what has actually arrived. Anything missing is recorded as owed by the supplier.</p>
+      <div class="tw"><table><thead><tr><th>Item</th><th class="n">Paid for</th><th>Arrived</th><th>Goes to</th></tr></thead><tbody>
+      ${(p.items || []).map((x, k) => `<tr><td>${esc(x.name)}</td><td class="n">${r2(x.qty)} ${esc(pl(x.unit, x.qty))}</td><td><input name="r_${k}" type="number" min="0" step="any" value="${r2(x.qty)}" style="max-width:130px" aria-label="Arrived ${esc(x.name)}"></td><td>${LOCN[x.to || "store"]}</td></tr>`).join("")}</tbody></table></div>
+      <label>Note <span class="hint">(optional)</span><input name="n" maxlength="120" placeholder="e.g. 1 bag still to come"></label><div class="note" id="rc-x"></div>`,
+    onOpen: (f) => { const up = () => { const sh = sum((p.items || []).map((x, k) => Math.max(0, x.qty - num(f["r_" + k].value)) * x.cost), (v) => v); $("#rc-x").textContent = sh ? `Short delivery: supplier owes goods worth ${money(sh)}.` : "Everything paid for has arrived."; $("#rc-x").className = "note" + (sh ? " warn" : ""); }; f.oninput = up; up(); },
+    onSubmit: async (f) => {
+      const got = (p.items || []).map((x, k) => Math.max(0, num(f["r_" + k].value)));
+      (p.items || []).forEach((x, k) => { if (got[k] > x.qty) fail(`More ${x.name} arrived than was paid for. Record the extra as a new purchase.`); });
+      const short = Math.round(sum((p.items || []).map((x, k) => (x.qty - got[k]) * x.cost), (v) => v)), bt = writeBatch(db);
+      stockIn(bt, p.items || [], got);
+      bt.update(doc(db, "purchases", p.id), { status: "received", received: got, short, shortNote: f.n.value.trim(), receivedBy: S.u.uid, receivedByName: byName(), receivedAt: serverTimestamp() });
+      if (short) lg(bt, "Short delivery", `${p.supplier}: goods worth ${money(short)} not delivered`);
+      await commit(bt); toast(short ? `Received. Supplier still owes goods worth ${money(short)}.` : "All goods received and added to inventory");
     }
   });
 }
@@ -956,11 +1186,14 @@ SHELL.expenses = () => {
   $("#ex-n").onclick = () => modal({
     title: "New expense",
     body: `<label>Category<select name="c">${EXP_CATS.map((c) => opt(c)).join("")}</select></label><label>What was it for?<input name="d" maxlength="100" required placeholder="e.g. Refill of 2 gas cylinders"></label>
-      <div class="grid2"><label>Amount (₦)<input name="a" type="number" min="1" step="1" required></label><label>Paid by<select name="m">${PAYVIA.map((p) => opt(p)).join("")}</select></label></div>
+      <label>Amount (₦)<input name="a" type="number" min="1" step="1" required></label>
+      ${outPayBox()}
       <label>Paid to <span class="hint">(optional)</span><input name="t" maxlength="80"></label>`,
+    onOpen: (f) => outPayWire(f, () => num(f.a.value)),
     onSubmit: async (f) => {
       const a = Math.round(num(f.a.value)); if (!f.d.value.trim()) fail("Say what the expense was for."); if (!(a > 0)) fail("Enter the amount.");
-      const bt = writeBatch(db); bt.set(doc(col("expenses")), { cat: f.c.value, desc: f.d.value.trim(), amount: a, method: f.m.value, payee: f.t.value.trim(), ...stamp0() });
+      const pay = outPayRead(f, a), bt = writeBatch(db);
+      bt.set(doc(col("expenses")), { cat: f.c.value, desc: f.d.value.trim(), amount: a, ...pay, payee: f.t.value.trim(), ...stamp0() });
       await commit(bt); toast("Expense saved");
     }
   });
@@ -968,48 +1201,12 @@ SHELL.expenses = () => {
 RENDER.expenses = () => {
   $("#ex-s").textContent = `${range().txt} · ${S.exp.length} expense${S.exp.length === 1 ? "" : "s"} · ${money(sum(S.exp, (x) => x.amount))}`;
   $("#ex-l").innerHTML = S.exp.length ? `<table><thead><tr><th>Time</th><th>Category</th><th>Details</th><th class="n">Amount</th><th>Paid by</th><th>Recorded by</th></tr></thead><tbody>
-    ${S.exp.map((x) => `<tr><td>${fShort(x.at)}</td><td>${esc(x.cat)}</td><td>${esc(x.desc)}${x.payee ? `<br><small>To ${esc(x.payee)}</small>` : ""}</td><td class="n">${money(x.amount)}</td><td>${esc(x.method)}</td><td>${esc(x.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No expenses recorded in this period.");
+    ${S.exp.map((x) => `<tr><td>${fShort(x.at)}</td><td>${esc(x.cat)}</td><td>${esc(x.desc)}${x.payee ? `<br><small>To ${esc(x.payee)}</small>` : ""}</td><td class="n">${money(x.amount)}</td><td>${payOutText(x)}</td><td>${esc(x.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No expenses recorded in this period.");
   $("#ex-c").innerHTML = bars(grp(S.exp, (x) => x.cat, (x) => x.amount));
 };
 
 /* =====================================================================
-   RECEIVABLES (money customers owe)
-   ===================================================================== */
-SHELL.receivables = () => {
-  $("#p-receivables").innerHTML = `<div class="kpis" id="rv-k"></div><div class="card"><h2>Unpaid sales</h2><div class="tw" id="rv-l"></div></div>
-    <div class="card"><h2>Money collected on old debts</h2><p class="mute" id="rv-s" style="margin:-.5rem 0 1rem"></p><div class="tw" id="rv-c"></div></div>`;
-  $("#rv-l").onclick = (e) => { const t = e.target.closest("button"); if (!t) return; const o = S.recv.find((x) => x.id === t.dataset.id); if (!o) return; t.dataset.a === "r" ? showReceipt(o) : collectDlg(o); };
-};
-RENDER.receivables = () => {
-  const now = Date.now(), owed = sum(S.recv, (o) => o.balance), old = S.recv.filter((o) => now - o.at > 7 * 864e5);
-  $("#rv-k").innerHTML = kpi("Total owed to us", money(owed), S.recv.length + " unpaid sale" + (S.recv.length === 1 ? "" : "s")) + kpi("Older than 7 days", money(sum(old, (o) => o.balance)), old.length + " sale" + (old.length === 1 ? "" : "s")) + kpi("Collected in period", money(sum(S.cols, (c) => c.amount)), range().label);
-  $("#rv-l").innerHTML = S.recv.length ? `<table><thead><tr><th>Date</th><th>Customer</th><th>Receipt</th><th class="n">Bill</th><th class="n">Paid</th><th class="n">Owes</th><th>Age</th><th></th></tr></thead><tbody>
-    ${S.recv.map((o) => { const d = Math.floor((now - o.at) / 864e5); return `<tr><td>${fShort(o.at)}</td><td><b>${esc(o.customer || "—")}</b>${o.phone ? `<br><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a>` : ""}</td><td>${esc(o.no)}<br><small>Sold by ${esc(o.byName || "")}</small></td>
-      <td class="n">${money(o.total)}</td><td class="n">${money(o.paid || 0)}</td><td class="n"><b>${money(o.balance)}</b></td><td>${d > 7 ? `<span class="b bad">${d} days</span>` : d + " day" + (d === 1 ? "" : "s")}</td>
-      <td><div class="row"><button class="btn ghost sm" data-a="r" data-id="${o.id}">Receipt</button><button class="btn sm" data-a="c" data-id="${o.id}">Record payment</button></div></td></tr>`; }).join("")}</tbody></table>` : empty("Nobody owes the restaurant money.");
-  $("#rv-s").textContent = range().txt;
-  $("#rv-c").innerHTML = S.cols.length ? `<table><thead><tr><th>Time</th><th>Customer</th><th>Receipt</th><th class="n">Amount</th><th>Method</th><th>Received by</th></tr></thead><tbody>
-    ${S.cols.map((c) => `<tr><td>${fShort(c.at)}</td><td>${esc(c.customer)}</td><td>${esc(c.no)}</td><td class="n">${money(c.amount)}</td><td>${PLAB[c.method] || esc(c.method)}${c.ref ? `<br><small>${esc(c.ref)}</small>` : ""}</td><td>${esc(c.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No debt payments collected in this period.");
-};
-function collectDlg(o) {
-  modal({
-    title: "Record payment from " + esc(o.customer || "customer"), submit: "Save payment",
-    body: `<div class="sum"><div><span>Receipt</span><span>${esc(o.no)}</span></div><div class="big"><span>Owes</span><span>${money(o.balance)}</span></div></div>
-      <div class="grid2"><label>Amount paid (₦)<input name="a" type="number" min="1" max="${o.balance}" step="1" value="${o.balance}"></label>
-      <label>Method<select name="m"><option value="cash">Cash</option><option value="pos">POS</option><option value="transfer">Transfer</option></select></label></div>
-      <label>Reference <span class="hint">(optional)</span><input name="r" maxlength="40"></label>`,
-    onSubmit: async (f) => {
-      const a = Math.round(num(f.a.value)); if (!(a > 0)) fail("Enter the amount."); if (a > o.balance) fail("That is more than the customer owes.");
-      const bt = writeBatch(db);
-      bt.set(doc(col("collections")), { orderId: o.id, no: o.no, customer: o.customer || "", amount: a, method: f.m.value, ref: f.r.value.trim(), ...stamp0() });
-      bt.update(doc(db, "orders", o.id), { paid: increment(a), balance: increment(-a), ["pay." + f.m.value]: increment(a) });
-      await commit(bt); toast(a === o.balance ? "Debt fully paid" : `Payment saved. ${money(o.balance - a)} still owed.`);
-    }
-  });
-}
-
-/* =====================================================================
-   REPORTS
+   FINANCIAL REPORTS
    ===================================================================== */
 SHELL.reports = () => {
   $("#p-reports").innerHTML = `<div class="ph noprint"><p class="mute" id="rp-s"></p><span class="sp"></span><button class="btn ghost" id="rp-x">Export sales (CSV)</button><button class="btn" id="rp-p">Print or save as PDF</button></div><div id="rp" style="display:grid;gap:1.5rem"></div>`;
@@ -1017,34 +1214,60 @@ SHELL.reports = () => {
   $("#rp-x").onclick = () => { if (!S.built.has("orders")) { SHELL.orders(); S.built.add("orders"); } $("#o-x").click(); };
 };
 const tbl = (head, rowsA, msg = "Nothing recorded in this period.") => rowsA.length ? `<div class="tw"><table><thead><tr>${head.map((h) => `<th${h.startsWith("#") ? ' class="n"' : ""}>${h.replace(/^#/, "")}</th>`).join("")}</tr></thead><tbody>${rowsA.map((r) => `<tr>${r.map((c, i) => `<td${head[i].startsWith("#") ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : empty(msg);
+// One line of a financial statement
+const fl = (label, v, cls = "") => `<tr class="${cls}"><td>${label}</td><td class="n">${v === "" ? "" : v < 0 ? "(" + money(-v) + ")" : money(v)}</td></tr>`;
 RENDER.reports = () => {
-  const O = sales(), V = S.orders.filter((o) => o.status === "void"), s = sum(O, (o) => o.total), M = moneyIn();
-  const ex = sum(S.exp, (x) => x.amount), pu = sum(S.pur, (x) => x.total), food = sum(S.prod, (p) => p.cost);
+  const O = sales(), V = S.orders.filter((o) => o.status === "void"), rev = sum(O, (o) => o.total), MI = moneyIn(), MO = moneyOut();
+  const items = O.flatMap((o) => o.items || []);
+  // Cost of each plate = ingredient cost of this period's cooking ÷ plates it gave (or the recipe cost if nothing was cooked in the period)
+  const plateCost = (id) => { const P = S.prod.filter((p) => p.menuId === id), u = sum(P, (p) => p.units); if (u) return sum(P, (p) => p.cost) / u; const m = menuItem(id); return m && +m.perC ? recipeCost(m) / m.perC : 0; };
+  const foodCost = sum(items.filter((i) => menuItem(i.id)?.kind === "cooked"), (i) => i.qty * plateCost(i.id));
+  const drinkCost = sum(items, (i) => i.cost || 0), cos = foodCost + drinkCost, gp = rev - cos;
+  const cookedCost = sum(S.prod, (p) => p.cost), unsold = Math.max(0, cookedCost - sum(items.filter((i) => S.prod.some((p) => p.menuId === i.id)), (i) => i.qty * plateCost(i.id)));
+  const expC = grp(S.exp, (x) => x.cat, (x) => x.amount), opex = sum(S.exp, (x) => x.amount), np = gp - opex;
   const wo = S.wo.filter((w) => w.kind !== "count"), miss = S.wo.filter((w) => w.kind === "count" && w.units > 0);
+  const adjLoss = sum(S.adj.filter((a) => a.diff < 0), (a) => -a.value), shortDel = sum(S.pur, (p) => p.short || 0);
+  const pct = (v) => (rev ? Math.round(v / rev * 1000) / 10 + "%" : "—");
   $("#rp-s").textContent = range().txt;
   const cashier = {};
-  O.forEach((o) => { const c = cashier[o.byName || "?"] ||= { n: 0, t: 0, cash: 0, pos: 0, transfer: 0, owed: 0, v: 0 }; c.n++; c.t += o.total; c.cash += o.pay?.cash || 0; c.pos += o.pay?.pos || 0; c.transfer += o.pay?.transfer || 0; c.owed += o.balance || 0; });
-  V.forEach((o) => { const c = cashier[o.byName || "?"] ||= { n: 0, t: 0, cash: 0, pos: 0, transfer: 0, owed: 0, v: 0 }; c.v++; });
-  const items = O.flatMap((o) => o.items || []);
+  O.forEach((o) => { const c = cashier[o.byName || "?"] ||= { n: 0, t: 0, cash: 0, pos: 0, transfer: 0, v: 0 }; c.n++; c.t += o.total; c.cash += o.pay?.cash || 0; c.pos += o.pay?.pos || 0; c.transfer += o.pay?.transfer || 0; });
+  V.forEach((o) => { const c = cashier[o.byName || "?"] ||= { n: 0, t: 0, cash: 0, pos: 0, transfer: 0, v: 0 }; c.v++; });
   const recon = S.menu.filter((m) => m.kind === "cooked").map((m) => {
     const ck = sum(S.prod.filter((p) => p.menuId === m.id), (p) => p.units), mv = sum(S.trf.filter((t) => t.menuId === m.id), (t) => t.units);
     const sd = sum(items.filter((i) => i.id === m.id), (i) => i.qty), w = sum(wo.filter((x) => x.menuId === m.id), (x) => x.units), ms = sum(S.wo.filter((x) => x.kind === "count" && x.menuId === m.id), (x) => x.units);
     return { m, ck, mv, sd, w, ms };
   }).filter((r) => r.ck || r.mv || r.sd || r.w || r.ms || r.m.posQty || r.m.kitchenQty);
   $("#rp").innerHTML = `
-  <div class="kpis">${kpi("Sales", money(s), O.length + " sales")}${kpi("Money received", money(M.cash + M.pos + M.transfer), `Cash ${money(M.cash)} · POS ${money(M.pos)} · Transfer ${money(M.transfer)}`)}
-    ${kpi("Food cost (cooking records)", money(food), "Ingredients used in the kitchen")}${kpi("Expenses", money(ex), "")}${kpi("Gross profit", money(s - food), "Sales − food cost")}${kpi("Net profit (estimate)", money(s - food - ex), "Sales − food cost − expenses")}
-    ${kpi("Purchases", money(pu), "Stock bought")}${kpi("Cancelled sales", money(sum(V, (o) => o.total)), V.length + " cancelled")}${kpi("Food written off or missing", money(sum(wo, (w) => w.value) + sum(miss, (w) => w.value)), "Write-offs + count shortages")}</div>
-  <div class="card"><h2>Food check: kitchen to counter to sales</h2><p class="mute" style="margin:-.5rem 0 1rem">For each cooked food: what was cooked, moved, sold and written off in this period. "Missing" comes from counter counts.</p>
+  <div class="kpis">${kpi("Revenue", money(rev), O.length + " sales")}${kpi("Gross profit", money(gp), "Margin " + pct(gp))}${kpi("Net profit", money(np), "Margin " + pct(np))}${kpi("Cash expected in till", money(MI.cash - MO.cash), "Cash in − cash paid out")}</div>
+  <div class="cols">
+    <div class="card"><h2>Income statement</h2><p class="mute" style="margin:-.5rem 0 1rem">${esc(range().txt)}</p>
+      <table class="fin"><tbody>
+        ${fl("<b>Revenue</b> (sales, cancelled sales left out)", rev, "tot")}
+        ${fl("Cost of food sold (cost per plate × plates sold)", -foodCost)}${fl("Drinks and packaged items sold, at cost", -drinkCost)}
+        ${fl("<b>Gross profit</b> · " + pct(gp), gp, "tot")}
+        ${expC.map(([k, v]) => fl(esc(k), -v)).join("") || fl('<span class="mute">No expenses</span>', "")}
+        ${fl("Total operating expenses", -opex, "sub")}
+        ${fl("<b>Net profit</b> · " + pct(np), np, "tot grand")}
+      </tbody></table>
+      <p class="hint" style="margin-top:.8rem">Cost per plate comes from the cooking records: ingredients used ÷ plates the cooler gave. Purchases are stock, not expenses; they become cost when the food or drink is sold. Food cooked in this period but not yet sold (cost ${money(unsold)}) is still stock, so it is not in the cost above; if it is thrown away, it shows under losses.</p></div>
+    <div class="card"><h2>Cash summary</h2><p class="mute" style="margin:-.5rem 0 1rem">Money that came in and went out, by method</p>
+      ${tbl(["", "#In (sales)", "#Out (purchases + expenses)", "#Net"], [["Cash", MI.cash, MO.cash], ["POS", MI.pos, MO.pos], ["Transfer", MI.transfer, MO.transfer]].map(([k, a, b]) => [k, money(a), money(b), `<b>${money(a - b)}</b>`]).concat([["<b>Total</b>", `<b>${money(MI.cash + MI.pos + MI.transfer)}</b>`, `<b>${money(MO.cash + MO.pos + MO.transfer)}</b>`, `<b>${money(MI.cash + MI.pos + MI.transfer - MO.cash - MO.pos - MO.transfer)}</b>`]]))}
+      <p class="hint" style="margin-top:.8rem">Count the cash in the till at closing. It should match "Cash expected in till" above, plus any opening float.</p>
+      <h2 style="margin:1.5rem 0 1rem">Losses to watch</h2>
+      <table class="fin"><tbody>
+        ${fl("Food written off (selling price)", sum(wo, (w) => w.value))}${fl("Food missing at counter counts (selling price)", sum(miss, (w) => w.value))}
+        ${fl("Stock missing at inventory counts (cost)", adjLoss)}${fl("Goods paid for but not delivered", shortDel)}${fl(`Cancelled sales (${V.length})`, sum(V, (o) => o.total))}
+      </tbody></table></div>
+  </div>
+  <div class="card"><h2>Food check: kitchen to counter to sales</h2><p class="mute" style="margin:-.5rem 0 1rem">For each cooked food: what was cooked, moved, sold and written off. "Missing" comes from counter counts.</p>
     ${tbl(["Food", "#Cooked", "#Moved to counter", "#Sold", "#Written off", "#Missing at count", "#Now in kitchen", "#Now at counter"], recon.map((r) => [esc(r.m.name), r2(r.ck), r2(r.mv), r2(r.sd), r2(r.w), r.ms > 0 ? `<span class="b bad">${r2(r.ms)}</span>` : r2(r.ms), r2(r.m.kitchenQty || 0), r2(r.m.posQty || 0)]))}</div>
-  <div class="card"><h2>Sales by staff</h2>${tbl(["Staff", "#Sales", "#Total", "#Cash", "#POS", "#Transfer", "#Owed", "#Cancelled"], Object.entries(cashier).sort((a, b) => b[1].t - a[1].t).map(([k, c]) => [esc(k), c.n, money(c.t), money(c.cash), money(c.pos), money(c.transfer), money(c.owed), c.v ? `<span class="b warn">${c.v}</span>` : 0]))}</div>
+  <div class="card"><h2>Sales by staff</h2>${tbl(["Staff", "#Sales", "#Total", "#Cash", "#POS", "#Transfer", "#Cancelled"], Object.entries(cashier).sort((a, b) => b[1].t - a[1].t).map(([k, c]) => [esc(k), c.n, money(c.t), money(c.cash), money(c.pos), money(c.transfer), c.v ? `<span class="b warn">${c.v}</span>` : 0]))}</div>
   <div class="cols"><div class="card"><h2>Best sellers (money)</h2>${bars(grp(items, (i) => i.name, (i) => i.qty * i.price))}</div><div class="card"><h2>Best sellers (quantity)</h2>${bars(grp(items, (i) => i.name, (i) => i.qty), (v) => v + " sold")}</div></div>
   <div class="cols"><div class="card"><h2>Sales by day</h2>${bars(grp(O, (o) => ymd(o.at), (o) => o.total).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [fDate(atYmd(k)), v]), money, 62)}</div>
-    <div class="card"><h2>Sales by order type</h2>${bars(grp(O, (o) => o.type || "Other", (o) => o.total))}<h2 style="margin:1.5rem 0 1rem">Expenses by category</h2>${bars(grp(S.exp, (x) => x.cat, (x) => x.amount))}</div></div>
+    <div class="card"><h2>Sales by payment method</h2>${bars(grp(O, (o) => o.method || "Other", (o) => o.total))}<h2 style="margin:1.5rem 0 1rem">Purchases by supplier</h2>${bars(grp(S.pur, (p) => p.supplier || "Unknown", (p) => p.total))}</div></div>
   <div class="card"><h2>Cancelled sales</h2>${tbl(["Time", "Receipt", "#Amount", "Sold by", "Cancelled by", "Reason"], V.map((o) => [fShort(o.at), esc(o.no), money(o.total), esc(o.byName), esc(o.voidByName || ""), esc(o.voidReason || "")]), "No cancelled sales.")}</div>
   <div class="card"><h2>Food written off or missing</h2>${tbl(["Time", "Food", "#Quantity", "#Value", "Reason", "By"], S.wo.filter((w) => w.units > 0).map((w) => [fShort(w.at), esc(w.name), r2(w.units), money(w.value), esc(w.reason), esc(w.byName)]), "None.")}</div>
-  <div class="card"><h2>Inventory count changes</h2>${tbl(["Time", "Item", "Before", "After", "#Value", "Reason", "By"], S.adj.map((a) => { const i = inv(a.invId) || { unit: a.useUnit, per: 1 }; return [fShort(a.at), esc(a.name), esc(fq(i, a.before)), esc(fq(i, a.after)), `<span class="b ${a.diff < 0 ? "bad" : "info"}">${money(a.value)}</span>`, esc(a.reason), esc(a.byName)]; }), "No count changes.")}</div>
-  <div class="card"><h2>Purchases by supplier</h2>${bars(grp(S.pur, (p) => p.supplier || "Unknown", (p) => p.total))}</div>`;
+  <div class="card"><h2>Inventory count changes</h2>${tbl(["Time", "Item", "Before", "After", "#Value", "Reason", "By"], S.adj.map((a) => { const i = inv(a.invId) || { unit: a.useUnit, per: 1 }; return [fShort(a.at), esc(a.name), esc(fq(i, a.before)), esc(fq(i, a.after)), `<span class="b ${a.diff < 0 ? "bad" : "info"}">${money(a.value)}</span>`, esc(a.reason), esc(a.byName)]; }), "No count changes.")}</div>`;
 };
 
 /* =====================================================================

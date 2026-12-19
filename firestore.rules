@@ -47,31 +47,37 @@ service cloud.firestore {
       allow read: if active();
       allow create: if can('inventory') || can('purchases');
       allow update: if can('inventory')
-        || (only(['qty', 'cost']) && (can('purchases') || can('kitchen') || can('sales') || can('void')));
+        || (only(['qty', 'cost', 'cold']) && (can('purchases') || can('kitchen') || can('sales') || can('void')));
       allow delete: if false;
     }
 
     match /orders/{id} {
       allow read: if active();
+      // No credit sales: every sale must be fully paid.
       allow create: if can('sales') && stamped() && request.resource.data.status == 'done'
-        && request.resource.data.balance >= 0 && request.resource.data.total > 0;
-      // Cancel: needs the void permission and a reason. Debt payment: paid can only go up, never above the bill.
+        && request.resource.data.balance == 0 && request.resource.data.total > 0
+        && request.resource.data.paid == request.resource.data.total;
+      // Cancel: needs the void permission and a reason.
       allow update: if (can('void') && resource.data.status == 'done' && request.resource.data.status == 'void'
                         && only(['status', 'voidReason', 'voidBy', 'voidByName', 'voidAt', 'balance'])
                         && request.resource.data.voidBy == request.auth.uid && request.resource.data.voidAt == request.time
-                        && request.resource.data.voidReason.size() > 2)
-                    || (can('receivables') && resource.data.status == 'done' && only(['paid', 'balance', 'pay'])
-                        && request.resource.data.paid > resource.data.paid
-                        && request.resource.data.balance >= 0
-                        && request.resource.data.paid + request.resource.data.balance == resource.data.total);
+                        && request.resource.data.voidReason.size() > 2);
       allow delete: if false;
     }
 
-    match /collections/{id} { allow read: if active(); allow create: if can('receivables') && stamped(); allow update, delete: if false; }
     match /production/{id}  { allow read: if active(); allow create: if can('kitchen') && stamped(); allow update, delete: if false; }
     match /transfers/{id}   { allow read: if active(); allow create: if can('kitchen') && stamped(); allow update, delete: if false; }
     match /writeoffs/{id}   { allow read: if active(); allow create: if (can('kitchen') || can('inventory')) && stamped(); allow update, delete: if false; }
-    match /purchases/{id}   { allow read: if active(); allow create: if can('purchases') && stamped(); allow update, delete: if false; }
+    match /purchases/{id}   {
+      allow read: if active();
+      allow create: if can('purchases') && stamped() && request.resource.data.status in ['received', 'pending'];
+      // Only goods "paid, waiting for delivery" can be received, once.
+      allow update: if can('purchases') && resource.data.status == 'pending' && request.resource.data.status == 'received'
+        && only(['status', 'received', 'short', 'shortNote', 'receivedBy', 'receivedByName', 'receivedAt'])
+        && request.resource.data.receivedBy == request.auth.uid && request.resource.data.receivedAt == request.time;
+      allow delete: if false;
+    }
+    match /moves/{id}       { allow read: if active(); allow create: if (can('inventory') || can('kitchen')) && stamped(); allow update, delete: if false; }
     match /expenses/{id}    { allow read: if active(); allow create: if can('expenses') && stamped(); allow update, delete: if false; }
     match /adjustments/{id} { allow read: if active(); allow create: if can('inventory') && stamped(); allow update, delete: if false; }
     match /logs/{id}        { allow read: if isOwner(); allow create: if active() && stamped(); allow update, delete: if false; }
