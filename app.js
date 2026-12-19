@@ -171,8 +171,11 @@ const inv = (id, b = curB()) => { const i = invExact(id); if (!i || !b || (i.bra
 const qPath = (t, b) => (b === "main" ? (t === "pos" ? "posQty" : "kitchenQty") : `${t === "pos" ? "posQ" : "kitQ"}.${b}`);
 const qRaw = (m, t, b) => (b === "main" ? +(t === "pos" ? m.posQty : m.kitchenQty) || 0 : +(m[t === "pos" ? "posQ" : "kitQ"]?.[b]) || 0);
 const qUpd = (o, b = curB() || "main") => Object.fromEntries(Object.entries(o).map(([t, v]) => [qPath(t, b), increment(v)]));
+// Special (promotion) price: used from its start date to its end date (WAT), then the normal price comes back by itself
+const promoNow = (m, d = ymd(new Date())) => { const p = m.promo; return p && +p.price > 0 && p.from && p.to && d >= p.from && d <= p.to ? p : null; };
 const menuView = (m) => { const b = S.br === "all" && multiBr() ? null : curB() || "main";
-  return { ...m, _raw: m, posQty: b ? qRaw(m, "pos", b) : sum(brList(), (x) => qRaw(m, "pos", x.id)), kitchenQty: b ? qRaw(m, "kit", b) : sum(brList(), (x) => qRaw(m, "kit", x.id)) }; };
+  const pr = promoNow(m);
+  return { ...m, _raw: m, sell: pr ? Math.round(+pr.price) : +m.price || 0, promoOn: pr, posQty: b ? qRaw(m, "pos", b) : sum(brList(), (x) => qRaw(m, "pos", x.id)), kitchenQty: b ? qRaw(m, "kit", b) : sum(brList(), (x) => qRaw(m, "kit", x.id)) }; };
 const RANGE = ["orders", "prod", "trf", "wo", "pur", "exp", "adj", "mov", "dp", "tills"];
 function refilter() {
   RANGE.forEach((k) => (S[k] = (S.raw[k] || []).filter(inBr)));
@@ -488,6 +491,8 @@ $("#r-sel").onchange = (e) => {
 };
 $("#r-go").onclick = () => { S.rfrom = $("#r-from").value; S.rto = $("#r-to").value; if (!S.rfrom) return toast("Choose a start date.", true); subRange(); };
 
+let priceDay = ymd(new Date());
+setInterval(() => { const d = ymd(new Date()); if (d !== priceDay) { priceDay = d; S.menu = S.menuRaw.map(menuView); paint(); } }, 60000);
 /* Clock */
 const tick = () => { const d = new Date(); $("#clock").textContent = d.toLocaleDateString("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", year: "numeric" }) + " · " + fTime(d) + " WAT"; };
 tick(); setInterval(tick, 20000);
@@ -592,7 +597,7 @@ function showReceipt(o, copy) {
   $("#rc").innerHTML = `<div class="rh"><b>${esc((P.name || "Savoria").toUpperCase())}</b>${P.address ? `<div class="mute">${esc(P.address)}</div>` : ""}${P.phone ? `<div class="mute">${esc(P.phone)}</div>` : ""}</div>
     ${copy ? `<p class="copy">COPY · reprinted ${esc(fDT(new Date()))} by ${esc(byName())}</p>` : ""}<div>Receipt <b>${esc(o.no)}</b><br>${esc(fDT(o.at))}<br>Served by: ${esc(o.byName || "")}${o.note ? "<br>" + esc(o.note) : ""}${o.customer ? "<br>Customer: " + esc(o.customer) + (o.phone ? " · " + esc(o.phone) : "") : ""}</div>
     <table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>
-    ${(o.items || []).map((i) => `<tr><td>${esc(i.name)}</td><td class="n">${i.qty}</td><td class="n">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join("")}</tbody></table>
+    ${(o.items || []).map((i) => `<tr><td>${esc(i.name)}${i.promo ? `<br><small>${esc(i.promo)} (normally ${money(i.std)})</small>` : ""}</td><td class="n">${i.qty}</td><td class="n">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join("")}</tbody></table>
     <div class="tot"><span>Total</span><span>${money(o.total)}</span></div>
     <div class="pl">${["cash", "pos", "transfer"].filter((k) => o.pay?.[k] > 0).map((k) => `<div><span>${PLAB[k]}${k === "cash" && o.change ? " (received " + money(o.tendered) + ")" : ""}</span><span>${money(o.pay[k])}</span></div>`).join("")}
     ${o.change ? `<div><span>Change given</span><span>${money(o.change)}</span></div>` : ""}
@@ -689,7 +694,7 @@ function addCart(id, d) {
   RENDER.sales();
 }
 const cartLines = () => [...S.cart].map(([id, qty]) => ({ m: menuItem(id), qty })).filter((x) => x.m);
-const cartTotal = () => sum(cartLines(), (x) => x.qty * (+x.m.price || 0));
+const cartTotal = () => sum(cartLines(), (x) => x.qty * (+x.m.sell || 0));
 RENDER.sales = () => {
   $("#p-sales .pos").hidden = !curB(); $("#br-need") && ($("#br-need").hidden = !!curB());
   if (!curB()) { if (!$("#br-need")) $("#p-sales").insertAdjacentHTML("afterbegin", '<div class="card" id="br-need"><h2>Choose a branch</h2><p class="mute">Sales are recorded per branch. Pick the branch at the top of the page to start selling.</p></div>'); $("#tillbar").hidden = true; return; }
@@ -702,14 +707,14 @@ RENDER.sales = () => {
   $("#foods").innerHTML = L.length ? L.map((m) => {
     const a = avail(m), inC = S.cart.get(m.id) || 0, out = blocking() && a <= 0;
     const at = m.kind === "cooked" ? (a > 0 ? `${a} left at counter` : "Not at counter yet") : m.kind === "stock" ? (a > 0 ? `${a} in store` : "Out of stock") : "";
-    return `<button type="button" class="food${inC ? " sel" : ""}" data-id="${m.id}"${out ? " disabled" : ""} aria-label="${esc(m.name)}, ${money(m.price)} per ${esc(m.unit || "plate")}${inC ? ", " + inC + " in order" : ""}">
-      <span class="fn">${esc(m.name)}</span><span class="fp">${money(m.price)} <small>/ ${esc(m.unit || "plate")}</small></span>
+    return `<button type="button" class="food${inC ? " sel" : ""}" data-id="${m.id}"${out ? " disabled" : ""} aria-label="${esc(m.name)}, ${money(m.sell)} per ${esc(m.unit || "plate")}${m.promoOn ? ", " + esc(m.promoOn.label || "special price") : ""}${inC ? ", " + inC + " in order" : ""}">
+      <span class="fn">${esc(m.name)}</span><span class="fp">${money(m.sell)} <small>/ ${esc(m.unit || "plate")}</small></span>${m.promoOn ? `<span class="promo"><s>${money(m.price)}</s> ${esc(m.promoOn.label || "Special price")} to ${esc(fDate(atYmd(m.promoOn.to)))}</span>` : ""}
       ${at ? `<span class="fa${a <= 5 ? " low" : ""}">${at}</span>` : ""}${inC ? `<span class="q">${inC}</span>` : ""}</button>`;
   }).join("") : empty(S.q ? "No food or drink matches that search." : "No items in this category.");
   const CL = cartLines(), tot = cartTotal(), cnt = sum(CL, (x) => x.qty);
   $("#cart").innerHTML = `<div class="ch"><h2>Current order</h2><span class="row"><button type="button" class="lnk" id="c-clear"${CL.length ? "" : " hidden"}>Clear</button><button type="button" class="x cartx" id="c-close" aria-label="Close order">×</button></span></div>
-    <div class="cl">${CL.length ? CL.map(({ m, qty }) => `<div class="cline"><div><div class="nm">${esc(m.name)}</div><div class="pr">${money(m.price)} per ${esc(m.unit || "plate")}</div></div>
-      <div class="lt">${money(qty * m.price)}</div>
+    <div class="cl">${CL.length ? CL.map(({ m, qty }) => `<div class="cline"><div><div class="nm">${esc(m.name)}</div><div class="pr">${money(m.sell)} per ${esc(m.unit || "plate")}${m.promoOn ? ` · <span class="promo-t">${esc(m.promoOn.label || "Special price")}</span>` : ""}</div></div>
+      <div class="lt">${money(qty * m.sell)}</div>
       <div class="qty"><button type="button" data-dec="${m.id}" aria-label="One less ${esc(m.name)}">−</button><span aria-live="polite">${qty}</span><button type="button" data-inc="${m.id}" aria-label="One more ${esc(m.name)}">+</button></div>
       <div style="text-align:right"><button type="button" class="lnk" data-del="${m.id}">Remove</button></div></div>`).join("") : empty("Tap a food or drink to add it.")}</div>
     <div class="cf"><div class="total"><span>${cnt} item${cnt === 1 ? "" : "s"}</span><b>${money(tot)}</b></div>
@@ -827,7 +832,8 @@ function charge() {
       const now = new Date(), no = "SV" + ymd(now).slice(2).replace(/-/g, "") + "-" + hhmm(now) + "-" + Math.random().toString(36).slice(2, 5).toUpperCase();
       const bt = writeBatch(db), ref = doc(col("orders"));
       const items = cartLines().map(({ m: it, qty }) => {
-        const line = { id: it.id, name: it.name, qty, price: Math.round(+it.price || 0), unit: it.unit || "plate" };
+        const line = { id: it.id, name: it.name, qty, price: Math.round(+it.sell || 0), unit: it.unit || "plate" };
+        if (it.promoOn) { line.std = Math.round(+it.price || 0); line.promo = it.promoOn.label || "Special price"; }
         if (it.kind === "cooked") bt.update(doc(db, "menu", it.id), qUpd({ pos: -qty }));
         if (it.kind === "stock" && it.invId && inv(it.invId)) {
           const i = inv(it.invId), q = qty * (+it.usePer || 1), t = takeOut(i, q);   // the drink item of this branch   // drinks come from the fridge first, then the store
@@ -1704,6 +1710,8 @@ function adminBuild() {
     ad.innerHTML = `<div class="ph" style="margin:1.25rem 0"><input type="search" id="mn-q" placeholder="Search menu" style="max-width:340px" aria-label="Search menu"><span class="sp"></span><button class="btn" id="mn-a">+ Add food or drink</button></div><div class="card"><div class="tw" id="mn-l"></div></div>
       <div class="card" style="margin-top:1.5rem"><h2>Price changes</h2><div class="tw" id="mn-h"></div></div>`;
     $("#mn-a").onclick = () => menuDlg(); $("#mn-q").oninput = RENDER.admin;
+    $("#mn-a").insertAdjacentHTML("beforebegin", '<button class="btn ghost" id="mn-p">Festive or special prices</button>');
+    $("#mn-p").onclick = promoDlg;
     $("#mn-l").onclick = (e) => { const b = e.target.closest("[data-id]"); if (b) menuDlg(menuItem(b.dataset.id)); };
   } else if (t === "rest") {
     const P = S.set || {};
@@ -1849,7 +1857,7 @@ RENDER.admin = () => {
     const q = ($("#mn-q")?.value || "").toLowerCase(), L = S.menu.filter((m) => !q || m.name.toLowerCase().includes(q));
     const track = (m) => m.kind === "cooked" ? `Cooked · 1 ${esc(m.container || "cooler")} = ${r2(m.perC || 0)}` : m.kind === "stock" ? `From store: ${esc(inv(m.invId)?.name || "not linked")}` : "Not tracked";
     $("#mn-l").innerHTML = L.length ? `<table><thead><tr><th>Name</th><th>Category</th><th class="n">Price</th><th>Stock tracking</th><th>Status</th><th></th></tr></thead><tbody>
-      ${L.map((m) => `<tr><td><b>${esc(m.name)}</b></td><td>${esc(m.cat || "")}</td><td class="n">${money(m.price)}<br><small>per ${esc(m.unit || "plate")}</small></td><td>${track(m)}</td><td>${m.active === false ? '<span class="b grey">Hidden</span>' : '<span class="b ok">On sale</span>'}</td><td><button class="btn ghost sm" data-id="${m.id}">Edit</button></td></tr>`).join("")}</tbody></table>` : empty("No menu items yet.");
+      ${L.map((m) => `<tr><td><b>${esc(m.name)}</b></td><td>${esc(m.cat || "")}</td><td class="n">${money(m.price)}<br><small>per ${esc(m.unit || "plate")}</small>${m.promo?.price ? `<br>${promoBadge(m)}` : ""}</td><td>${track(m)}</td><td>${m.active === false ? '<span class="b grey">Hidden</span>' : '<span class="b ok">On sale</span>'}</td><td><button class="btn ghost sm" data-id="${m.id}">Edit</button></td></tr>`).join("")}</tbody></table>` : empty("No menu items yet.");
     const H = S.logs.filter((l) => l.action === "Price change");
     $("#mn-h").innerHTML = OWNER ? tbl(["Time", "Change", "By"], H.map((l) => [fShort(l.at), esc(l.details), esc(l.byName)]), "No price changes yet.") : empty("Only the owner can see the price history.");
   } else if (t === "br") {
@@ -1859,6 +1867,38 @@ RENDER.admin = () => {
     $("#lg-l").innerHTML = tbl(["Time (WAT)", "Who", "Action", "Details"], S.logs.map((l) => [fShort(l.at), esc(l.byName), `<b>${esc(l.action)}</b>`, esc(l.details)]), "No activity yet.");
   }
 };
+const promoBadge = (m) => { const p = m.promo, t = ymd(new Date()); if (!p?.price) return "";
+  return p.to < t ? `<span class="b grey">${esc(p.label || "Special")} ended</span>` : p.from > t ? `<span class="b info">${esc(p.label || "Special")} ${money(p.price)} from ${esc(fDate(atYmd(p.from)))}</span>` : `<span class="b warn">${esc(p.label || "Special")} ${money(p.price)} to ${esc(fDate(atYmd(p.to)))}</span>`; };
+// Set a special price on many items at once, e.g. 10% off all rice dishes for Christmas
+function promoDlg() {
+  const cats = [...new Set(S.menu.filter((m) => m.active !== false).map((m) => m.cat || "Other"))].sort(catSort), t = ymd(new Date());
+  modal({
+    title: "Festive or special prices", submit: "Apply special prices", wide: true,
+    body: `<p class="mute">Choose the dates and the discount. From the start date the Sales screen uses the special price; after the end date the normal price comes back by itself. Receipts show both prices.</p>
+      <div class="grid2"><label>Name shown to staff and on receipts<input name="l" maxlength="30" value="Christmas price"></label><span></span>
+      <label>Starts on<input name="a" type="date" value="${t}"></label><label>Ends on (last day)<input name="b" type="date" value="${addDays(t, 7)}"></label></div>
+      <div class="grid2"><label>Discount<select name="k"><option value="pct">Percentage off</option><option value="amt">Naira off each item</option></select></label><label>How much<input name="v" type="number" min="1" step="1" value="10"></label></div>
+      <fieldset style="border:0"><legend style="font-weight:600;margin-bottom:.4rem">Which items</legend><div class="row">${cats.map((c) => `<label style="display:flex;gap:.4rem;align-items:center;font-weight:400"><input type="checkbox" name="c" value="${esc(c)}"> ${esc(c)}</label>`).join("")}</div></fieldset>
+      <div class="tw" id="pr-x"></div>
+      ${S.menu.some((m) => m.promo?.price) ? '<button type="button" class="btn danger sm" id="pr-end" style="justify-self:start">End all special prices now</button>' : ""}`,
+    onOpen: (f) => {
+      const up = () => { const L = pList(f); $("#pr-x").innerHTML = L.length ? tbl(["Item", "#Normal", "#Special"], L.map(([m, p]) => [esc(m.name), money(m.price), `<b>${money(p)}</b>`])) : '<p class="mute">Tick at least one group of items.</p>'; };
+      f.oninput = up; f.onchange = up; up();
+      $("#pr-end") && ($("#pr-end").onclick = async () => { if (!confirm("End every special price now? Normal prices return at once.")) return; const bt = writeBatch(db);
+        S.menu.filter((m) => m.promo?.price).forEach((m) => bt.update(doc(db, "menu", m.id), { promo: null })); lg(bt, "Ended special prices", ""); await commit(bt); $("#dlg").close(); toast("Special prices ended. Normal prices are back."); });
+    },
+    onSubmit: async (f) => {
+      const L = pList(f), a = f.a.value, b = f.b.value, l = f.l.value.trim() || "Special price";
+      if (!a || !b) fail("Choose the start and end dates."); if (b < a) fail("The end date is before the start date."); if (!L.length) fail("Tick at least one group of items.");
+      if (L.some(([m, p]) => p <= 0)) fail("The discount is bigger than some prices.");
+      const bt = writeBatch(db); L.forEach(([m, p]) => bt.update(doc(db, "menu", m.id), { promo: { price: p, from: a, to: b, label: l } }));
+      lg(bt, "Price change", `${l}: ${L.length} items, ${f.k.value === "pct" ? f.v.value + "% off" : money(num(f.v.value)) + " off"}, ${fDate(atYmd(a))} to ${fDate(atYmd(b))}`);
+      await commit(bt); toast(`${l} set on ${L.length} items.`);
+    }
+  });
+}
+const pList = (f) => { const cs = $$("input[name=c]:checked", f).map((c) => c.value), v = num(f.v.value);
+  return S.menu.filter((m) => m.active !== false && cs.includes(m.cat || "Other")).map((m) => [m, Math.round(f.k.value === "pct" ? m.price * (1 - v / 100) : m.price - v)]); };
 const recLine = (id = "", q = "") => `<div class="ln"><label>Ingredient<select name="ri">${ingOpts(id)}</select></label><label><span class="u">Amount</span><input name="rq" type="number" min="0" step="any" value="${q}"></label><span class="hint av" style="align-self:center"></span><button type="button" class="rm" aria-label="Remove ingredient">✕</button></div>`;
 function menuDlg(m) {
   const n = !m; m = m || { cat: "Rice", unit: "plate", kind: "cooked", container: "cooler", perC: 40, recipe: [], usePer: 1, active: true };
@@ -1869,6 +1909,10 @@ function menuDlg(m) {
       <div class="grid2"><label>Name<input name="n" maxlength="50" value="${esc(m.name || "")}" required placeholder="e.g. Jollof rice"></label><label>Category<input name="c" list="cats" maxlength="30" value="${esc(m.cat || "")}"></label></div>
       <div class="grid2"><label>Price (₦)<input name="p" type="number" min="1" step="1" value="${m.price || ""}" required></label><label>Sold per<input name="u" list="sell" maxlength="20" value="${esc(m.unit || "plate")}"></label></div>
       ${!n ? `<div class="note warn">Price changes are recorded with your name, the old price and the new price.</div>` : ""}
+      <details${m.promo?.price ? " open" : ""}><summary style="font-weight:600;min-height:40px;display:flex;align-items:center;cursor:pointer">Special price for a period (optional)</summary>
+        <div class="grid2" style="margin-top:.6rem"><label>Special price (₦)<input name="sp" type="number" min="1" step="1" value="${m.promo?.price || ""}"></label><label>Name<input name="sl" maxlength="30" value="${esc(m.promo?.label || "")}" placeholder="e.g. Christmas price"></label>
+        <label>From<input name="sa" type="date" value="${m.promo?.from || ""}"></label><label>To (last day)<input name="sb" type="date" value="${m.promo?.to || ""}"></label></div>
+        <p class="hint">After the last day the normal price above comes back by itself. Leave the special price empty to have none.</p></details>
       <label>How is it tracked?<select name="k"><option value="cooked"${m.kind === "cooked" ? " selected" : ""}>Cooked in the kitchen (rice, soups, proteins, small chops)</option><option value="stock"${m.kind === "stock" ? " selected" : ""}>Taken straight from the store (bottled drinks, packaged items)</option><option value="none"${m.kind === "none" ? " selected" : ""}>Not tracked</option></select></label>
       <div id="k-c" style="display:grid;gap:1rem">
         <div class="grid2"><label>Cooked food is kept in a<input name="ct" list="cont" maxlength="20" value="${esc(m.container || "cooler")}"></label><label><span id="pc-l">How many per container?</span><input name="pc" type="number" min="1" step="1" value="${m.perC || ""}"></label></div>
@@ -1896,6 +1940,9 @@ function menuDlg(m) {
       if (!name || !(price > 0)) fail("Enter a name and a price.");
       if (S.menu.some((x) => x.id !== m.id && x.name.toLowerCase() === name.toLowerCase())) fail("Another item already has this name.");
       const d = { name, cat: f.c.value.trim() || "Other", price, unit: f.u.value.trim() || "plate", kind, active: f.a.checked };
+      const sp = Math.round(num(f.sp.value));
+      if (sp > 0) { if (!f.sa.value || !f.sb.value) fail("Choose the dates for the special price."); if (f.sb.value < f.sa.value) fail("The special price ends before it starts.");
+        d.promo = { price: sp, from: f.sa.value, to: f.sb.value, label: f.sl.value.trim() || "Special price" }; } else d.promo = null;
       if (kind === "cooked") {
         if (!(num(f.pc.value) > 0)) fail("Enter how many one container gives.");
         d.container = f.ct.value.trim() || "cooler"; d.perC = num(f.pc.value);
@@ -1907,6 +1954,7 @@ function menuDlg(m) {
       else {
         bt.update(doc(db, "menu", m.id), d);
         if (price !== m.price) lg(bt, "Price change", `${name}: ${money(m.price)} → ${money(price)}`);
+        if (sp > 0 && (sp !== m.promo?.price || f.sa.value !== m.promo?.from || f.sb.value !== m.promo?.to)) lg(bt, "Price change", `${name}: ${d.promo.label} ${money(sp)} from ${fDate(atYmd(f.sa.value))} to ${fDate(atYmd(f.sb.value))}`);
         else lg(bt, "Edited menu item", name);
       }
       await commit(bt); toast("Saved");
