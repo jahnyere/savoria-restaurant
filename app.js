@@ -100,11 +100,28 @@ const OFFSTORE = ["kitchen", "fridge", "freezer"];   // places kept in cold.*; t
 const COOK_ORDER = ["kitchen", "fridge", "freezer", "store"];
 // Where an item normally goes when bought. Fresh meat and fish go to the freezer unless the item says otherwise.
 const PERISH = /chicken|turkey|beef|goat|meat|croaker|catfish|tilapia|mackerel|titus|fish|snail|prawn|shrimp|gizzard|liver|sausage/i;
-const homeOf = (i) => i?.home || (i && i.cat === "Protein" && PERISH.test(i.name) && !/dry|dried|stock|smoked/i.test(i.name) ? "freezer" : "store");
+const guessPerish = (i) => !!i && i.cat === "Protein" && PERISH.test(i.name) && !/dry|dried|stock|smoked/i.test(i.name);
+const isPerish = (i) => i?.perish ?? guessPerish(i);
+const homeOf = (i) => i?.home || (isPerish(i) ? "freezer" : "store");
+// How long perishables may stay in each place before someone must act. Store: never (raw meat must be kept cold or cooked).
+const KEEP_DAYS = { fridge: 2, freezer: 90 };
+const DAY = 864e5;
+// Problems with a perishable item: [place, message]. "since" = when the place last went from empty to having stock.
+function perishIssues(i) {
+  if (!isPerish(i) || i.active === false) return [];
+  const out = [], now = Date.now(), via = i.cold?.via || {};
+  LOCS.forEach(([l, n]) => { if (locQ(i, l) <= 0) return; const t = via[l]?.s || via[l]?.t || 0, days = t ? Math.floor((now - t) / DAY) : 0;
+    if (l === "store") out.push([l, "Fresh meat or fish in the store. Move it to the freezer, the fridge or the kitchen."]);
+    else if (l === "kitchen" && t && ymd(new Date(t)) !== ymd(new Date())) out.push([l, `In the kitchen ${days ? "for " + days + " day" + (days > 1 ? "s" : "") : "since yesterday"} and not cooked. Cook it, move it back to the freezer, or record it as spoilt.`]);
+    else if (KEEP_DAYS[l] && t && days > KEEP_DAYS[l]) out.push([l, `In the ${n.toLowerCase()} for ${days} days (limit ${KEEP_DAYS[l]}). Use it first, or record it as spoilt.`]); });
+  return out;
+}
+// Arrival record for a place: keep the "since" time if the place already had stock
+const viaRec = (i, l, f, had) => { const old = i?.cold?.via?.[l]; return { f, t: Date.now(), s: had > 0 && old ? (old.s || old.t || Date.now()) : Date.now() }; };
 // Short note on how stock last arrived in a place: "from Freezer · 2:15 PM" or "bought · 19 Dec"
 const viaNote = (i, l) => { const v = i?.cold?.via?.[l]; if (!v || !v.t || locQ(i, l) <= 0) return "";
   const d = new Date(v.t), today = ymd(d) === ymd(new Date()), when = today ? fTime(d) + " today" : d.toLocaleDateString("en-GB", { timeZone: TZ, day: "numeric", month: "short" }) + ", " + fTime(d);
-  return `${v.f === "bought" ? "Bought" : "From " + (LOCN[v.f] || v.f).toLowerCase()} · ${when}`; };
+  return `${v.f === "bought" ? "Bought" : v.f === "count" ? "Counted" : "From " + (LOCN[v.f] || v.f).toLowerCase()} · ${when}`; };
 const LOCN = Object.fromEntries(LOCS);
 const PLAB = { cash: "Cash", pos: "POS", transfer: "Transfer" };
 const CAT_ORDER = ["Rice", "Pasta", "Swallow & soups", "Proteins", "Sides & small chops", "Drinks"];
@@ -558,7 +575,7 @@ function showLow() {
 function applyInvFilter() {
   if (!S.invGo || !$("#i-f")) return; S.invGo = false;
   $("#i-f").value = ""; $("#i-q").value = ""; RENDER.inventory();
-  $("#i-l").closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); $('#i-ch [data-c="low"]').focus({ preventScroll: true });
+  $("#i-l").closest(".card").scrollIntoView({ behavior: "smooth", block: "start" }); $(`#i-ch [data-c="${S.invChip || "low"}"]`)?.focus({ preventScroll: true });
 }
 function voiceBtn() {
   const b = $("#voice"); if (!b) return;
@@ -643,7 +660,8 @@ addEventListener("afterprint", () => document.body.classList.remove("p-rc", "p-r
    ===================================================================== */
 const SHELL = {}, RENDER = {};
 SHELL.dashboard = () => { $("#p-dashboard").innerHTML = '<div id="dash" style="display:grid;gap:1.5rem"></div>';
-  $("#dash").addEventListener("click", (e) => { if (e.target.closest("[data-low]")) { e.preventDefault(); showLow(); } }); };
+  $("#dash").addEventListener("click", (e) => { if (e.target.closest("[data-low]")) { e.preventDefault(); showLow(); }
+    if (e.target.closest("[data-chk]")) { e.preventDefault(); S.invChip = "chk"; S.invGo = true; location.hash = "#inventory"; } }); };
 // Side-by-side figures for every branch (shown when "All branches" is selected)
 function brCompare() {
   if (!(S.br === "all" && multiBr())) return "";
@@ -663,6 +681,7 @@ RENDER.dashboard = () => {
   const low = S.inv.filter(isLow), voids = S.orders.filter((o) => o.status === "void");
   const counter = cooked().filter((m) => (m.posQty || 0) > 0 || (m.kitchenQty || 0) > 0);
   const al = [
+    S.inv.some((i) => perishIssues(i).length) && `<a class="alert" href="#inventory" data-chk>${S.inv.filter((i) => perishIssues(i).length).length} perishable item${S.inv.filter((i) => perishIssues(i).length).length > 1 ? "s need" : " needs"} checking (fresh meat or fish)</a>`,
     low.length && `<a class="alert" href="#inventory" data-low>${low.length} item${low.length > 1 ? "s" : ""} low or finished</a>`,
     goodsDebts().length && `<a class="alert" href="#purchases">${goodsDebts().length} paid deliver${goodsDebts().length > 1 ? "ies are" : "y is"} still owed by suppliers</a>`,
     S.debts.some((d) => d.status === "open" && d.type === "out") && `<a class="alert" href="#debts">We owe ${money(sum(S.debts.filter((d) => d.status === "open" && d.type === "out"), (d) => d.balance))}</a>`,
@@ -1123,10 +1142,13 @@ SHELL.inventory = () => {
     <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All categories</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
     <span class="sp"></span>${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
     <div class="kpis" id="i-k"></div>
+    <div class="card warnc" id="i-pc" hidden><h2>Perishables to check</h2><p class="mute" style="margin:-.5rem 0 1rem">Fresh meat and fish must be in the freezer, the fridge (up to ${KEEP_DAYS.fridge} days) or the kitchen (same day only). Anything else needs someone to act, so nothing quietly goes missing or spoils.</p><div class="tw" id="i-pl"></div></div>
     <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Kitchen is stock brought in to be cooked soon. Moving stock between places never changes the total.</p>
-      <div class="chips" id="i-ch" role="group" aria-label="Show">${[["", "All"], ...LOCS, ["low", "Low"], ["out", "Finished"]].map(([k, n]) => `<button type="button" data-c="${k}">${n}</button>`).join("")}</div><div class="tw" id="i-l"></div></div>
+      <div class="chips" id="i-ch" role="group" aria-label="Show">${[["", "All"], ...LOCS, ["low", "Low"], ["out", "Finished"], ["chk", "Perishables to check"]].map(([k, n]) => `<button type="button" data-c="${k}">${n}</button>`).join("")}</div><div class="tw" id="i-l"></div></div>
     <div class="card"><h2>Stock movements</h2><p class="mute" id="i-mt" style="margin:-.5rem 0 1rem"></p><div class="tw" id="i-m"></div></div>`;
   $("#i-q").oninput = RENDER.inventory; $("#i-f").onchange = RENDER.inventory;
+  $("#i-pl").onclick = (e) => { const b = e.target.closest("[data-pa]"); if (!b) return; const i = inv(b.dataset.id), l = b.dataset.l;
+    if (b.dataset.pa === "m") moveStockDlg(i, l); else adjDlg(i, { loc: l, q: locQ(i, l), r: "Damaged or spoilt", d: "" }); };
   $("#i-ch").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; S.invChip = b.dataset.c; RENDER.inventory(); };
   $("#i-add") && ($("#i-add").onclick = () => invDlg()); $("#i-sg") && ($("#i-sg").onclick = suggestDlg);
   $("#i-mv") && ($("#i-mv").onclick = () => moveStockDlg());
@@ -1137,18 +1159,23 @@ RENDER.inventory = () => {
   $$("#i-ch button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.c === ch));
   const L = S.inv.filter((i) => (f === "hidden" ? i.active === false : i.active !== false) && (!q || i.name.toLowerCase().includes(q))
     && (!f || f === "hidden" || i.cat === f)
-    && (!ch || (place ? locQ(i, place) > 0 : ch === "low" ? isLow(i) : (+i.qty || 0) <= 0)));
+    && (!ch || (place ? locQ(i, place) > 0 : ch === "low" ? isLow(i) : ch === "chk" ? perishIssues(i).length > 0 : (+i.qty || 0) <= 0)));
+  const PI = S.inv.flatMap((i) => perishIssues(i).map(([l, m]) => [i, l, m]));
+  $("#i-pc").hidden = !PI.length; const cb = $('#i-ch [data-c="chk"]'); cb.textContent = "Perishables to check" + (PI.length ? ` (${PI.length})` : "");
+  $("#i-pl").innerHTML = PI.length ? tbl(["Item", "Place", "Quantity", "Problem", ""], PI.map(([i, l, m]) => [`<b>${esc(i.name)}</b>${S.br === "all" && multiBr() ? ` <span class="b info">${esc(brName(i.branch))}</span>` : ""}`, esc(LOCN[l]), esc(fq(i, locQ(i, l))), `<span class="errt">${esc(m)}</span>`,
+    `<div class="row">${mvOK() ? `<button class="btn sm" data-pa="m" data-id="${i.id}" data-l="${l}">Move</button>` : ""}${can("inventory") ? `<button class="btn ghost sm" data-pa="s" data-id="${i.id}" data-l="${l}">Record spoilt</button>` : ""}</div>`])) : "";
   const act = S.inv.filter((i) => i.active !== false), val = sum(act, (i) => (i.qty || 0) * costUse(i)), low = act.filter(isLow).length;
   const kit = act.filter((i) => locQ(i, "kitchen") > 0).length, cold = act.filter((i) => locQ(i, "fridge") + locQ(i, "freezer") > 0).length;
   $("#i-k").innerHTML = kpi("Items tracked", act.length, "") + kpi("Value in stock", money(val), "At last purchase cost") + kpi("Low or finished", low, low ? "Restock soon" : "All fine") + kpi("In fridge or freezer", cold, kit ? `${kit} waiting in the kitchen` : "");
-  const ed = can("inventory"), mv = ed || can("moves"), cell = (i, l) => { const v = locQ(i, l), n = viaNote(i, l); return v ? esc(fq(i, v)) + (n ? `<br><small class="mute">${esc(n)}</small>` : "") : '<span class="mute">—</span>'; };
+  const ed = can("inventory"), mv = ed || can("moves"), cell = (i, l) => { const v = locQ(i, l), n = viaNote(i, l), bad = perishIssues(i).some(([x]) => x === l);
+    return v ? esc(fq(i, v)) + (n ? `<br><small class="${bad ? "errt" : "mute"}">${esc(n)}</small>` : "") + (bad && !n ? '<br><small class="errt">Check this</small>' : "") : '<span class="mute">—</span>'; };
   const cols = place ? [place] : LOCS.map(([k]) => k);
   $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th>${cols.map((k) => `<th>${LOCN[k]}</th>`).join("")}<th>Total</th><th>Alert at</th><th>Status</th><th></th></tr></thead><tbody>
     ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${S.br === "all" && multiBr() ? `<span class="b info">${esc(brName(i.branch))}</span> ` : ""}${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
       ${cols.map((k) => `<td>${cell(i, k)}</td>`).join("")}<td><b>${esc(fq(i, i.qty || 0))}</b><br><small>${money((i.qty || 0) * costUse(i))}</small></td>
       <td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">Not set</span>'}</td>
       <td>${(i.qty || 0) <= 0 ? '<span class="b bad">Finished</span>' : isLow(i) ? '<span class="b warn">Low</span>' : '<span class="b ok">OK</span>'}</td>
-      ${mv || true ? `<td><div class="row"><button class="btn ghost sm" data-a="h" data-id="${i.id}">History</button>${mv ? `<button class="btn ghost sm" data-a="m" data-id="${i.id}">Move</button>` : ""}${ed ? `<button class="btn ghost sm" data-a="c" data-id="${i.id}">Count</button><button class="btn ghost sm" data-a="e" data-id="${i.id}">Edit</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>` : empty(place ? `Nothing in the ${LOCN[place].toLowerCase()} right now.` : ch === "low" ? "Nothing is low right now." : ch === "out" ? "Nothing has finished." : "No items match.");
+      ${mv || true ? `<td><div class="row"><button class="btn ghost sm" data-a="h" data-id="${i.id}">History</button>${mv ? `<button class="btn ghost sm" data-a="m" data-id="${i.id}">Move</button>` : ""}${ed ? `<button class="btn ghost sm" data-a="c" data-id="${i.id}">Count</button><button class="btn ghost sm" data-a="e" data-id="${i.id}">Edit</button>` : ""}</div></td>` : ""}</tr>`).join("")}</tbody></table>` : empty(ch === "chk" ? "All perishables are where they should be." : place ? `Nothing in the ${LOCN[place].toLowerCase()} right now.` : ch === "low" ? "Nothing is low right now." : ch === "out" ? "Nothing has finished." : "No items match.");
   $("#i-mt").textContent = range().txt;
   $("#i-m").innerHTML = S.mov.length ? `<table><thead><tr><th>Time</th><th>Item</th><th>Movement</th><th class="n">Quantity</th><th>Before → after</th><th>Note</th><th>By</th></tr></thead><tbody>
     ${S.mov.map((m) => `<tr><td>${fShort(m.at)}</td><td><b>${esc(m.name)}</b></td><td><span class="mv"><span class="b grey">${esc(LOCN[m.from] || m.from)}</span><span class="arrow" aria-label="to">→</span><span class="b info">${esc(LOCN[m.to] || m.to)}</span></span></td>
@@ -1173,6 +1200,7 @@ function invDlg(i) {
       <div class="grid2"><label>Alert me when stock falls to<input name="r" type="number" min="0" step="any" value="${lowAt(i) ? r2(lowSmall ? lowAt(i) : lowAt(i) / per(i)) : ""}" placeholder="e.g. 4"></label>
         <label>Alert unit<select name="ru"></select></label></div>
       <label>Cost per <span class="ub"></span> (₦)<input name="k" type="number" min="0" step="1" value="${Math.round(i.cost || 0) || ""}"></label>
+      <label style="display:flex;gap:.6rem;font-weight:400;align-items:center"><input type="checkbox" name="ps"${isPerish(i) ? " checked" : ""}> Perishable (fresh meat, fish… spoils if not kept cold). The system watches where it is kept and for how long.</label>
       <label>Usual place when bought<select name="hm">${LOCS.map(([k, v]) => opt(k, v, k === homeOf(i))).join("")}</select></label>
       <p class="hint">Purchases pick this place for you, and you can still change it on any purchase (e.g. fresh chicken going straight to the kitchen to be cooked).</p>
       ${n ? `<div class="grid2"><label>Quantity you have now<input name="q" type="number" min="0" step="any" value="0"></label><label>Kept in<select name="ql">${LOCS.map(([k, v]) => opt(k, v, k === homeOf(i))).join("")}</select></label></div>`
@@ -1186,14 +1214,14 @@ function invDlg(i) {
         const cur = f.ru.value || (lowSmall ? "small" : "big");
         f.ru.innerHTML = opt("big", pl(u, 2), cur === "big") + (two ? opt("small", pl(uu, 2), cur === "small") : "");
       };
-      f.onchange = up; f.oninput = (e) => { if (e.target.name.endsWith("_o")) up(); }; up();
+      f.onchange = (e) => { if (e?.target?.name === "ps" && e.target.checked && f.hm.value === "store") f.hm.value = "freezer"; up(e); }; f.oninput = (e) => { if (e.target.name.endsWith("_o")) up(); }; up();
     },
     onSubmit: async (f) => {
       const name = f.n.value.trim(), u = unitVal(f, "u"); let uu = unitVal(f, "uu"), p = num(f.p.value);
       if (!name || !u) fail("Enter the item name and the unit it is bought in.");
       if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) fail("Enter how many " + pl(uu, 2) + " are in one " + u + ".");
       const low = r2(num(f.r.value) * (f.ru.value === "small" ? 1 : p));
-      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)), home: f.hm.value };
+      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)), home: f.hm.value, perish: f.ps.checked };
       if (n && S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) fail("An item with this name already exists.");
       const bt = writeBatch(db);
       if (n) { const q = r2(num(f.q.value) * p), cold = Object.fromEntries(OFFSTORE.map((k) => [k, f.ql.value === k ? q : 0]));
@@ -1218,7 +1246,7 @@ function adjDlg(i, pre) {
       <label>Details<input name="d" maxlength="120"></label><div class="note" id="aj-x"></div>`,
     onOpen: (f) => {
       const fill = () => { const [w, r] = split(Math.max(0, locQ(i, f.l.value))); f.a.value = w; if (two) f.b.value = r; up(); };
-      if (pre) setTimeout(() => { f.l.value = pre.loc; const [w, r] = split(pre.q); f.a.value = w; if (two) f.b.value = r; f.r.value = "Routine stock count"; f.d.value = "Counted with camera"; up(); });
+      if (pre) setTimeout(() => { f.l.value = pre.loc; const [w, r] = split(pre.q); f.a.value = w; if (two) f.b.value = r; f.r.value = pre.r || "Routine stock count"; f.d.value = pre.d ?? "Counted with camera"; up(); if (pre.r) f.a.focus(); });
       const up = () => { const have = locQ(i, f.l.value), nq = num(f.a.value) * (two ? per(i) : 1) + (two ? num(f.b.value) : 0), d = r2(nq - have);
         $("#aj-x").textContent = `System says ${fq(i, Math.max(0, have))} in the ${LOCN[f.l.value].toLowerCase()}. ` + (d ? `Difference: ${d > 0 ? "+" : ""}${fq(i, d)} (${money(d * costUse(i))})` : "No difference."); };
       f.l.onchange = fill; f.oninput = up; fill();
@@ -1229,6 +1257,7 @@ function adjDlg(i, pre) {
       if (f.r.value === "Other" && !f.d.value.trim()) fail("Explain the reason.");
       const bt = writeBatch(db), reason = f.r.value + (f.d.value.trim() ? ": " + f.d.value.trim() : "") + ` (${LOCN[l]})`;
       const upd = { qty: r2((+i.qty || 0) + d) }; if (l !== "store") upd["cold." + l] = nq;
+      if (have <= 0 && nq > 0) upd["cold.via." + l] = viaRec(i, l, "count", 0);
       bt.set(doc(col("adjustments")), { invId: i.id, name: i.name, loc: l, before: have, after: nq, diff: d, useUnit: useUnit(i), value: Math.round(d * costUse(i)), reason, ...stamp0() });
       bt.update(doc(db, "inventory", i.id), upd);
       lg(bt, "Stock count changed", `${i.name} in ${LOCN[l]}: ${fq(i, Math.max(0, have))} → ${fq(i, nq)} · ${reason}`);
@@ -1253,7 +1282,8 @@ function stockCard(i) {
   });
 }
 // Move stock between store, fridge and freezer. The total stays the same.
-function moveStockDlg(i0) {
+const mvOK = () => can("inventory") || can("moves");
+function moveStockDlg(i0, from0) {
   if (!needBr()) return;
   const L = S.inv.filter((i) => i.active !== false && (+i.qty || 0) > 0); if (!L.length) return toast("There is no stock to move.", true);
   const locSel = (n, v) => `<select name="${n}">${LOCS.map(([k, t]) => opt(k, t, k === v)).join("")}</select>`;
@@ -1273,7 +1303,7 @@ function moveStockDlg(i0) {
   modal({
     title: "Move stock", submit: "Move all", wide: true,
     body: `<p class="hint">Add a line for each item you are moving. Each line can have its own places; a new line copies the places from the line above. The total of each item never changes, only where it is kept.</p>
-      <div class="lines" id="mvs">${mvLine(i0?.id || "", i0 && locQ(i0, "store") <= 0 ? bestLoc(i0) : "store", i0?.cat === "Drinks" ? "fridge" : "freezer")}</div>
+      <div class="lines" id="mvs">${from0 ? mvLine(i0.id, from0, { store: "freezer", kitchen: "freezer", fridge: "kitchen", freezer: "kitchen" }[from0]) : mvLine(i0?.id || "", i0 && locQ(i0, "store") <= 0 ? bestLoc(i0) : "store", i0?.cat === "Drinks" ? "fridge" : "freezer")}</div>
       <div><button type="button" class="btn ghost sm" id="mv-a">+ Add another item to move</button></div>
       <label>Note <span class="hint">(optional)</span><input name="n" maxlength="100" placeholder="e.g. Chill for evening service"></label>
       <div id="mv-x" aria-live="polite"></div>`,
@@ -1299,7 +1329,7 @@ function moveStockDlg(i0) {
       P.forEach((x) => { if (x.fr === x.to) fail(`${x.i.name}: choose two different places.`); if (x.a[x.fr] < -1e-9) fail(`${x.i.name}: only ${fq(x.i, Math.max(0, x.b[x.fr]))} in the ${LOCN[x.fr].toLowerCase()}.`); });
       const bt = writeBatch(db), note = f.n.value.trim();
       P.forEach((x) => { const upd = {}; if (x.fr !== "store") upd["cold." + x.fr] = increment(-x.q); if (x.to !== "store") upd["cold." + x.to] = increment(x.q);
-        upd["cold.via." + x.to] = { f: x.fr, t: Date.now() };
+        upd["cold.via." + x.to] = viaRec(x.i, x.to, x.fr, x.b[x.to]);
         if (Object.keys(upd).length) bt.update(doc(db, "inventory", x.i.id), upd);
         bt.set(doc(col("moves")), { invId: x.i.id, name: x.i.name, from: x.fr, to: x.to, qty: x.q, useUnit: useUnit(x.i), text: fq(x.i, x.q), note,
           fromBefore: fq(x.i, x.b[x.fr]), fromAfter: fq(x.i, x.a[x.fr]), toBefore: fq(x.i, x.b[x.to]), toAfter: fq(x.i, x.a[x.to]), ...stamp0() }); });
@@ -1391,7 +1421,7 @@ function stockIn(bt, items, qtys) {
   items.forEach((x, k) => {
     const i = invExact(x.id), q = r2((qtys ? qtys[k] : x.qty) * x.mult); if (!i || !(q > 0)) return;
     const upd = { qty: increment(q) }; if (x.to && x.to !== "store") upd["cold." + x.to] = increment(q);
-    upd["cold.via." + (LOCN[x.to] ? x.to : "store")] = { f: "bought", t: Date.now() };
+    const to = LOCN[x.to] ? x.to : "store"; upd["cold.via." + to] = viaRec(i, to, "bought", locQ(i, to));
     if (x.cost) upd.cost = Math.round(x.cost * per(i) / x.mult);
     bt.update(doc(db, "inventory", i.id), upd);
   });
