@@ -1,1 +1,387 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=login.html"><title>Savoria Operations</title></head><body><a href="login.html">Continue to sign in</a></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Savoria | Restaurant Management</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0B1F3F">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Savoria">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --nav:#0B1F3F;--nav2:#13305E;--navtext:#FFFFFF;--navmute:#C7D2E5;
+  --bg:#FFFFFF;--ink:#111827;--mute:#4B5563;--line:#E5E7EB;--soft:#F5F7FB;
+  --pri:#1D4ED8;--prid:#1E3A8A;--gold:#D4A017;
+  --ok:#047857;--okbg:#ECFDF5;--warn:#92400E;--warnbg:#FFFBEB;--bad:#B91C1C;--badbg:#FEF2F2;
+  --r:12px
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+h1{font-size:1.6rem;font-weight:700;letter-spacing:-.01em}
+h2{font-size:1.2rem;font-weight:600}
+h3{font-size:1rem;font-weight:600}
+a{color:var(--pri)}
+[hidden]{display:none!important}
+:focus-visible{outline:3px solid #F59E0B;outline-offset:2px}
+small,.mute{color:var(--mute)}
+.mute{font-size:.9rem}
+
+/* Buttons and inputs */
+.btn{font:inherit;font-weight:600;min-height:44px;padding:.6rem 1.1rem;border-radius:10px;border:1px solid var(--pri);background:var(--pri);color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:.4rem;text-decoration:none;white-space:nowrap}
+.btn:hover{background:var(--prid);border-color:var(--prid)}
+.btn.ghost{background:#fff;color:var(--ink);border-color:#CBD5E1}.btn.ghost:hover{background:var(--soft)}
+.btn.danger{background:#fff;color:var(--bad);border-color:#FCA5A5}.btn.danger:hover{background:var(--badbg)}
+.btn.ok{background:var(--ok);border-color:var(--ok)}
+.btn.sm{min-height:36px;padding:.35rem .8rem;font-size:.9rem}
+.btn.block{width:100%}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.lnk{font:inherit;background:none;border:0;color:var(--pri);cursor:pointer;text-decoration:underline;padding:.2rem 0}
+label{display:block;font-weight:500;font-size:.95rem}
+label>input,label>select,label>textarea{display:block;margin-top:.35rem}
+input,select,textarea{font:inherit;font-size:16px;width:100%;min-height:44px;padding:.55rem .8rem;border:1px solid #CBD5E1;border-radius:10px;background:#fff;color:var(--ink)}
+input:focus,select:focus,textarea:focus{border-color:var(--pri);outline:2px solid #BFDBFE}
+input[type=checkbox]{width:20px;height:20px;min-height:0;flex:none;margin:0;accent-color:var(--pri)}
+.grid2{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+.err{color:var(--bad);font-size:.95rem;min-height:1.2rem}
+.okmsg{color:var(--ok)}
+
+/* Badges */
+.b{display:inline-block;font-size:.8rem;font-weight:600;padding:.15rem .6rem;border-radius:99px;white-space:nowrap}
+.b.ok{background:var(--okbg);color:var(--ok)}.b.warn{background:var(--warnbg);color:var(--warn)}
+.b.bad{background:var(--badbg);color:var(--bad)}.b.info{background:#EFF6FF;color:var(--prid)}.b.grey{background:#F3F4F6;color:#374151}
+
+/* Sign-in screens */
+.auth{min-height:100vh;display:grid}
+@media(min-width:900px){.auth{grid-template-columns:1fr 1fr}}
+.auth .hero{background:var(--nav);color:#fff;padding:3rem 2.5rem;display:flex;flex-direction:column;justify-content:center;gap:1rem}
+.auth .hero h1{font-size:clamp(1.8rem,4vw,2.8rem);line-height:1.15}
+.auth .hero p{color:var(--navmute);max-width:32rem;font-size:1.05rem}
+.auth .hero ul{list-style:none;display:grid;gap:.5rem;color:var(--navmute)}
+.auth .hero li:before{content:"";display:inline-block;width:8px;height:8px;background:var(--gold);transform:rotate(45deg);margin-right:.7rem}
+.auth .pane{display:grid;place-items:center;padding:2rem 1.25rem}
+.auth form,.auth .box{width:min(420px,100%);display:grid;gap:1rem}
+.auth h2{font-size:1.6rem}
+.logo{font-size:1.7rem;font-weight:700;letter-spacing:.02em;display:flex;align-items:baseline;gap:.35rem}
+.logo i{display:inline-block;width:9px;height:9px;background:var(--gold);transform:rotate(45deg) translateY(-6px)}
+.logo small{font-size:.8rem;font-weight:500;color:var(--navmute);letter-spacing:0}
+@media(max-width:899px){.auth .hero{padding:1.6rem 1.25rem}.auth .hero ul,.auth .hero p{display:none}.auth .hero h1{font-size:1.4rem}}
+
+/* App shell */
+.shell{display:grid;grid-template-columns:264px 1fr;min-height:100vh}
+.side{background:var(--nav);color:var(--navtext);display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto;padding:1.25rem .9rem;padding-top:max(1.25rem,env(safe-area-inset-top))}
+.side .logo{padding:0 .6rem .9rem;border-bottom:1px solid rgba(255,255,255,.12);margin-bottom:.8rem}
+.side nav{display:grid;gap:.15rem}
+.side nav a{display:flex;align-items:center;min-height:44px;padding:.55rem .8rem;border-radius:10px;color:#fff;text-decoration:none;font-weight:500;border-left:4px solid transparent}
+.side nav a:hover{background:rgba(255,255,255,.08)}
+.side nav a.on{background:var(--nav2);border-left-color:var(--gold);font-weight:700}
+.side .me{margin-top:auto;padding:1rem .6rem 0;border-top:1px solid rgba(255,255,255,.12);display:grid;gap:.35rem;font-size:.9rem;color:var(--navmute);word-break:break-word}
+.side .me b{color:#fff;font-weight:600}
+.side .me .lnk{color:#fff;text-align:left}
+.side .credit{margin-top:.9rem;padding:0 .6rem;font-size:.72rem;color:var(--navmute);opacity:.85;line-height:1.4}
+.main{min-width:0;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:1rem;flex-wrap:wrap;padding:1.1rem 2rem;border-bottom:1px solid var(--line);background:#fff;position:sticky;top:0;z-index:30}
+.top .ttl{margin-right:auto}
+.top .clock{color:var(--mute);font-size:.9rem}
+.burger{display:none;font:inherit;font-size:1.3rem;min-height:44px;min-width:44px;background:#fff;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+.range{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.range select{width:auto;min-width:150px}
+.range input{width:auto}
+.page{padding:1.75rem 2rem 4rem;display:grid;gap:1.5rem;align-content:start}
+.ph{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.ph .sp{flex:1}
+.card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:1.25rem 1.4rem}
+.card>h2{margin-bottom:1rem}
+.kpis{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.kpi{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem 1.25rem;background:#fff}
+.kpi small{display:block;font-size:.9rem}
+.kpi b{display:block;font-size:1.7rem;font-weight:700;margin:.2rem 0;letter-spacing:-.01em}
+.kpi span{font-size:.88rem;color:var(--mute)}
+.alerts{display:flex;flex-wrap:wrap;gap:.6rem}
+.alert{border:1px solid var(--line);border-left:4px solid var(--warn);background:var(--warnbg);padding:.55rem .9rem;border-radius:10px;font-size:.95rem}
+.alert.good{border-left-color:var(--ok);background:var(--okbg)}
+.cols{display:grid;gap:1.5rem}
+@media(min-width:1200px){.cols{grid-template-columns:3fr 2fr}}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:.95rem}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:.85rem;text-transform:uppercase;letter-spacing:.03em;padding:.6rem .7rem;border-bottom:2px solid var(--line);white-space:nowrap}
+td{padding:.75rem .7rem;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right;white-space:nowrap}
+tr.void td{color:#9CA3AF;text-decoration:line-through}
+tr.void td:last-child,tr.void td .b{text-decoration:none}
+.empty{color:var(--mute);padding:1rem 0}
+.bars{display:grid;gap:.85rem}
+.bars .l{display:flex;justify-content:space-between;gap:.5rem}
+.bar{height:8px;background:#EEF2F7;border-radius:9px;overflow:hidden;margin-top:.3rem}
+.bar i{display:block;height:100%;background:var(--pri)}
+.tabs{display:flex;gap:.4rem;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tabs button{font:inherit;font-weight:600;background:none;border:0;border-bottom:3px solid transparent;padding:.7rem 1rem;cursor:pointer;color:var(--mute);min-height:44px}
+.tabs button[aria-selected=true]{color:var(--prid);border-bottom-color:var(--pri)}
+
+/* Sales screen */
+.pos{display:grid;gap:1.5rem;grid-template-columns:1fr 380px;align-items:start}
+.pos .search{position:relative}
+.chips{display:flex;gap:.5rem;flex-wrap:wrap}
+.chip{font:inherit;font-size:.92rem;font-weight:500;padding:.45rem 1rem;min-height:40px;border-radius:99px;border:1px solid #CBD5E1;background:#fff;cursor:pointer;color:var(--ink)}
+.chip[aria-pressed=true]{background:var(--nav);border-color:var(--nav);color:#fff}
+.foods{display:grid;gap:.9rem;grid-template-columns:repeat(auto-fill,minmax(175px,1fr))}
+.food{font:inherit;text-align:left;position:relative;border:1.5px solid var(--line);border-radius:var(--r);background:#fff;padding:1rem;cursor:pointer;display:grid;gap:.35rem;min-height:128px;align-content:start;color:var(--ink)}
+.food:hover{border-color:#93C5FD;background:#F8FAFF}
+.food.sel{border-color:var(--pri);background:#EFF6FF}
+.food:disabled{opacity:.55;cursor:not-allowed;background:#F9FAFB}
+.food .fn{font-weight:600;font-size:1rem;line-height:1.3;padding-right:2rem}
+.food .fp{font-weight:700;font-size:1.15rem;color:var(--prid)}
+.food .fp small{font-weight:500;font-size:.8rem}
+.food .fa{font-size:.82rem;color:var(--mute)}
+.food .fa.low{color:var(--bad);font-weight:600}
+.food .q{position:absolute;top:.6rem;right:.6rem;background:var(--pri);color:#fff;border-radius:99px;min-width:28px;height:28px;display:grid;place-items:center;font-weight:700;font-size:.9rem;padding:0 .4rem}
+.cart{position:sticky;top:96px;border:1px solid var(--line);border-radius:var(--r);background:#fff;display:flex;flex-direction:column;max-height:calc(100vh - 120px)}
+.cart .ch{display:flex;align-items:center;justify-content:space-between;padding:1rem 1.2rem;border-bottom:1px solid var(--line)}
+.cart .cl{overflow-y:auto;padding:.4rem 1.2rem;flex:1}
+.cline{display:grid;grid-template-columns:1fr auto;gap:.3rem .6rem;padding:.8rem 0;border-bottom:1px solid var(--line)}
+.cline:last-child{border-bottom:0}
+.cline .nm{font-weight:600}
+.cline .pr{font-size:.85rem;color:var(--mute)}
+.cline .lt{font-weight:600;text-align:right}
+.qty{display:flex;align-items:center;gap:.25rem}
+.qty button{font:inherit;font-size:1.1rem;width:40px;height:40px;border:1px solid #CBD5E1;border-radius:10px;background:#fff;cursor:pointer}
+.qty button:hover{background:var(--soft)}
+.qty span{min-width:32px;text-align:center;font-weight:700}
+.cart .cf{padding:1rem 1.2rem;border-top:1px solid var(--line);display:grid;gap:.75rem}
+.total{display:flex;justify-content:space-between;align-items:baseline;font-size:1.05rem}
+.total b{font-size:1.6rem}
+.cartbar{display:none}
+
+/* Payment */
+.methods{display:grid;gap:.5rem;grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+.methods label{display:block;cursor:pointer}
+.methods input{position:absolute;opacity:0;width:1px;height:1px}
+.methods span{display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;border:1.5px solid #CBD5E1;border-radius:10px;font-weight:600;padding:.3rem .5rem}
+.methods input:checked+span{border-color:var(--pri);background:#EFF6FF;color:var(--prid)}
+.methods input:focus-visible+span{outline:3px solid #F59E0B;outline-offset:2px}
+.sum{background:var(--soft);border-radius:10px;padding:.9rem 1rem;display:grid;gap:.3rem}
+.sum div{display:flex;justify-content:space-between}
+.sum .big{font-size:1.2rem;font-weight:700}
+
+/* Dialogs */
+dialog{border:0;border-radius:16px;padding:0;width:min(560px,calc(100vw - 1.5rem));max-height:92vh;color:var(--ink);box-shadow:0 25px 60px -15px rgba(11,31,63,.45)}
+dialog.wide{width:min(860px,calc(100vw - 1.5rem))}
+dialog::backdrop{background:rgba(11,31,63,.55)}
+dialog form,dialog .dw{display:flex;flex-direction:column;max-height:92vh}
+.mh{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.1rem 1.4rem;border-bottom:1px solid var(--line)}
+.mh h2{font-size:1.25rem}
+.x{font:inherit;font-size:1.6rem;line-height:1;width:44px;height:44px;border:0;background:none;cursor:pointer;border-radius:10px;color:var(--mute)}
+.x:hover{background:var(--soft)}
+.mb{padding:1.2rem 1.4rem;overflow-y:auto;display:grid;gap:1rem}
+.mf{display:flex;gap:.6rem;justify-content:flex-end;padding:1rem 1.4rem;border-top:1px solid var(--line);flex-wrap:wrap}
+.mf .err{margin-right:auto;align-self:center}
+.lines{display:grid;gap:.6rem}
+.ln{display:grid;gap:.5rem;grid-template-columns:2fr 1fr 1fr 44px;align-items:end}
+.ln .av{padding-bottom:.7rem}
+.ln .rm{font:inherit;width:44px;height:44px;border:1px solid #FCA5A5;color:var(--bad);background:#fff;border-radius:10px;cursor:pointer;font-size:1.1rem}
+.hint{font-size:.85rem;color:var(--mute);font-weight:400}
+.note{background:#EFF6FF;color:var(--prid);border-radius:10px;padding:.7rem .9rem;font-size:.92rem}
+.note.warn{background:var(--warnbg);color:var(--warn)}
+
+/* Staff boxes */
+.staff{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
+.sbox{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem;display:grid;gap:.8rem;background:#fff}
+.sbox.pend{border-color:#FCD34D;background:#FFFDF5}
+.sbox .who b{display:block;font-size:1.05rem}
+.perms{display:grid;gap:.45rem}
+.perms label{display:flex;align-items:center;gap:.6rem;font-weight:400;font-size:.93rem}
+.perms .rec{font-size:.78rem;color:var(--warn)}
+
+/* Receipt and stamp */
+#d-rcpt{width:min(420px,calc(100vw - 1rem))}
+.rc{font-size:.92rem;display:grid;gap:.6rem}
+.rc .rh{text-align:center}
+.rc .rh b{font-size:1.4rem;letter-spacing:.12em}
+.rc table{font-size:.88rem}
+.rc td,.rc th{padding:.35rem .2rem}
+.rc .tot{display:flex;justify-content:space-between;font-weight:700;font-size:1.1rem;border-top:2px dashed #9CA3AF;padding-top:.5rem}
+.rc .pl div{display:flex;justify-content:space-between}
+.rc .st{display:flex;justify-content:center;padding:.3rem 0}
+.rc .st svg{width:170px;height:170px}
+.rc .ft{text-align:center;font-size:.82rem;color:var(--mute)}
+
+/* Toast */
+.toast{position:fixed;left:50%;bottom:calc(1.2rem + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--nav);color:#fff;padding:.75rem 1.2rem;border-radius:12px;z-index:100;font-size:.95rem;max-width:calc(100vw - 2rem);box-shadow:0 10px 30px -10px rgba(0,0,0,.4)}
+.toast.bad{background:var(--bad)}
+
+/* Phones and tablets */
+@media(max-width:1100px){.pos{grid-template-columns:1fr}
+  .cart{position:fixed;left:0;right:0;bottom:0;top:auto;max-height:80vh;border-radius:18px 18px 0 0;z-index:50;transform:translateY(105%);transition:transform .25s;box-shadow:0 -20px 40px -20px rgba(0,0,0,.35);padding-bottom:env(safe-area-inset-bottom)}
+  .cart.open{transform:none}
+  .cartbar{display:flex;position:fixed;left:.75rem;right:.75rem;bottom:calc(.75rem + env(safe-area-inset-bottom));z-index:45;justify-content:space-between;box-shadow:0 10px 30px -10px rgba(11,31,63,.6)}
+  #p-sales{padding-bottom:6rem}}
+@media(max-width:899px){
+  .shell{display:block}
+  .burger{display:block}
+  .side{position:fixed;inset:0 auto 0 0;width:280px;z-index:60;transform:translateX(-102%);transition:transform .25s;height:100%}
+  .side.open{transform:none;box-shadow:20px 0 40px -10px rgba(0,0,0,.4)}
+  .scrim{position:fixed;inset:0;background:rgba(11,31,63,.45);z-index:55}
+  .top{padding:.7rem 1rem;padding-top:max(.7rem,env(safe-area-inset-top));gap:.6rem}
+  .top h1{font-size:1.25rem}
+  .top .clock{display:none}
+  .range{width:100%}.range select{flex:1}
+  .page{padding:1.1rem 1rem 3rem;gap:1.1rem}
+  .card{padding:1rem}
+  .kpis{grid-template-columns:1fr 1fr}.kpi b{font-size:1.3rem}
+  .foods{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:.6rem}
+  .ln{grid-template-columns:1fr 1fr 44px}.ln>:first-child{grid-column:1/-1}
+  dialog{width:calc(100vw - .75rem);max-height:95vh}
+  .mf .btn{flex:1}
+}
+@media(max-width:380px){.kpis{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Printing */
+@media print{
+  body{background:#fff}
+  .toast,.cartbar{display:none!important}
+  body.p-rc .shell,body.p-rc .auth,body.p-rc #dlg{display:none!important}
+  body.p-rc #d-rcpt{position:static;display:block;box-shadow:none;width:80mm;max-height:none;margin:0 auto}
+  body.p-rc #d-rcpt .mh,body.p-rc #d-rcpt .mf{display:none}
+  body.p-rp .side,body.p-rp .top,body.p-rp .noprint,body.p-rp dialog{display:none!important}
+  body.p-rp .shell{display:block}
+  body.p-rp .card{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+
+<!-- Sign-in, request access, owner setup, waiting and blocked screens -->
+<div class="auth" id="auth">
+  <section class="hero">
+    <div class="logo">Savoria<i></i><small>Restaurant management</small></div>
+    <h1>Every plate, every naira, accounted for.</h1>
+    <p>Sales, kitchen, inventory, purchases, expenses and money owed, in one place on your phone or computer.</p>
+    <ul><li>Food moves from store to kitchen to counter, step by step</li><li>Every sale stamped with Savoria and the time in WAT</li><li>Staff only see what the owner allows</li></ul>
+  </section>
+  <section class="pane">
+    <p id="v-load" class="mute">Loading…</p>
+
+    <form id="v-login" hidden novalidate>
+      <h2>Sign in</h2>
+      <label>Email<input id="li-em" type="email" autocomplete="username" required></label>
+      <label>Password<input id="li-pw" type="password" autocomplete="current-password" required></label>
+      <p class="err" id="li-m" role="alert"></p>
+      <button class="btn block">Sign in</button>
+      <button type="button" class="lnk" id="li-forgot">Forgot password?</button>
+      <p class="mute">New member of staff? <button type="button" class="lnk" id="go-join">Request access</button></p>
+      <p class="mute" id="first-run" hidden>No owner yet. <button type="button" class="lnk" id="go-join2">Create the owner account</button></p>
+    </form>
+
+    <form id="v-join" hidden novalidate>
+      <h2 id="j-t">Request access</h2>
+      <p class="mute" id="j-s">Create your login. The owner must approve you before you can use the system.</p>
+      <label>Full name<input id="j-nm" autocomplete="name" maxlength="60" required></label>
+      <label>Email<input id="j-em" type="email" autocomplete="username" required></label>
+      <label>Password (at least 8 characters)<input id="j-pw" type="password" autocomplete="new-password" minlength="8" required></label>
+      <p class="err" id="j-m" role="alert"></p>
+      <button class="btn block" id="j-go">Create login</button>
+      <button type="button" class="lnk" id="go-login">Back to sign in</button>
+    </form>
+
+    <form id="v-setup" hidden novalidate>
+      <h2>Set up your restaurant</h2>
+      <p class="mute">You are the first person here, so you become the owner (admin) with access to everything.</p>
+      <label>Restaurant name<input id="s-nm" value="Savoria" maxlength="40" required></label>
+      <label>Address (shown on receipts)<input id="s-ad" maxlength="100" placeholder="e.g. 12 Aba Road, Port Harcourt"></label>
+      <label>Phone (shown on receipts)<input id="s-ph" type="tel" maxlength="30"></label>
+      <label style="display:flex;gap:.6rem;align-items:flex-start;font-weight:400"><input type="checkbox" id="s-seed" checked> <span>Load a sample Nigerian menu and kitchen items. Prices and measures are examples; you can edit or hide any of them.</span></label>
+      <p class="err" id="s-m" role="alert"></p>
+      <button class="btn block" id="s-go">Finish setup</button>
+    </form>
+
+    <div class="box" id="v-wait" hidden>
+      <h2>Waiting for approval</h2>
+      <p>Your login has been created. The owner must approve it and choose what you can do.</p>
+      <p class="mute">This page opens the system by itself once you are approved.</p>
+      <button class="btn ghost" data-signout>Sign out</button>
+    </div>
+
+    <div class="box" id="v-block" hidden>
+      <h2>Access stopped</h2>
+      <p id="bl-msg">Your access to this system has been suspended. Speak to the owner.</p>
+      <button class="btn ghost" data-signout>Sign out</button>
+    </div>
+  </section>
+</div>
+
+<!-- The app -->
+<div class="shell" id="appv" hidden>
+  <aside class="side" id="side">
+    <div class="logo" id="brand">Savoria<i></i></div>
+    <nav id="nav" aria-label="Main menu"></nav>
+    <div class="me">
+      <span><b id="me-n"></b><br><span id="me-r"></span></span>
+      <button class="lnk" id="inst" hidden>Install app on this device</button>
+      <button class="lnk" data-signout>Sign out</button>
+    </div>
+    <p class="credit">Built by Janero Technologies Limited</p>
+  </aside>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <div class="main">
+    <header class="top">
+      <button class="burger" id="burger" aria-label="Open menu" aria-expanded="false" aria-controls="side">☰</button>
+      <div class="ttl"><h1 id="ttl">Dashboard</h1></div>
+      <span class="clock" id="clock"></span>
+      <div class="range" id="range">
+        <select id="r-sel" aria-label="Date range">
+          <option value="today">Today</option><option value="yday">Yesterday</option><option value="7">Last 7 days</option>
+          <option value="month">This month</option><option value="lmonth">Last month</option><option value="custom">Choose dates…</option>
+        </select>
+        <span id="r-cus" class="row" hidden>
+          <input type="date" id="r-from" aria-label="From date"><span>to</span><input type="date" id="r-to" aria-label="To date">
+          <button class="btn sm" id="r-go" type="button">Show</button>
+        </span>
+      </div>
+    </header>
+
+    <main>
+      <section class="page" id="p-dashboard" hidden></section>
+      <section class="page" id="p-sales" hidden>
+        <div class="pos">
+          <div style="display:grid;gap:1rem">
+            <input type="search" id="q" placeholder="Search food or drink, e.g. jollof, meat pie, Coke" aria-label="Search menu" autocomplete="off">
+            <div class="chips" id="cats" role="group" aria-label="Categories"></div>
+            <div class="foods" id="foods"></div>
+          </div>
+          <aside class="cart" id="cart" aria-label="Current order"></aside>
+        </div>
+        <button class="btn cartbar" id="cartbar" type="button"></button>
+      </section>
+      <section class="page" id="p-orders" hidden></section>
+      <section class="page" id="p-kitchen" hidden></section>
+      <section class="page" id="p-inventory" hidden></section>
+      <section class="page" id="p-purchases" hidden></section>
+      <section class="page" id="p-expenses" hidden></section>
+      <section class="page" id="p-receivables" hidden></section>
+      <section class="page" id="p-reports" hidden></section>
+      <section class="page" id="p-admin" hidden></section>
+    </main>
+  </div>
+</div>
+
+<dialog id="dlg"></dialog>
+<dialog id="d-rcpt"><div class="dw">
+  <div class="mh"><h2>Receipt</h2><button type="button" class="x" data-x aria-label="Close">×</button></div>
+  <div class="mb"><div class="rc" id="rc"></div></div>
+  <div class="mf"><button type="button" class="btn ghost" data-x>Close</button><button type="button" class="btn" id="rc-print">Print receipt</button></div>
+</div></dialog>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

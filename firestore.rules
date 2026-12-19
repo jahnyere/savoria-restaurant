@@ -1,0 +1,82 @@
+rules_version = '2';
+// Savoria security rules. Paste into Firebase console → Firestore Database → Rules → Publish.
+// These rules, not the app screens, are what stop unapproved, suspended or unauthorised people.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function settings() { return get(/databases/$(database)/documents/settings/main).data; }
+    function isOwner() { return signedIn() && exists(/databases/$(database)/documents/settings/main) && settings().ownerUid == request.auth.uid; }
+    function ownerAfter() { return signedIn() && getAfter(/databases/$(database)/documents/settings/main).data.ownerUid == request.auth.uid; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function active() { return isOwner() || (signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().get('status', '') == 'active'); }
+    function can(p) { return isOwner() || (active() && me().get('perms', {}).get(p, false) == true); }
+    function only(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    // New records must carry the real server time and the real person, so nobody can backdate or sign as someone else.
+    function stamped() { return request.resource.data.at == request.time && request.resource.data.by == request.auth.uid; }
+
+    match /settings/main {
+      allow get: if true;                       // name and owner id only; needed on the sign-in screen
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isOwner() && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list: if isOwner();
+      // A new staff member may only file a pending request for themselves, with no permissions.
+      allow create: if (signedIn() && request.auth.uid == uid
+                        && request.resource.data.status == 'pending'
+                        && request.resource.data.perms.size() == 0
+                        && request.resource.data.email == request.auth.token.email)
+                    || ownerAfter();
+      // Only the owner approves, changes permissions, suspends or removes. Nobody can edit the owner's own record but the owner.
+      allow update: if ownerAfter() && (uid != getAfter(/databases/$(database)/documents/settings/main).data.ownerUid || request.auth.uid == uid);
+      allow delete: if false;
+    }
+
+    match /menu/{id} {
+      allow read: if active();
+      allow create, delete: if can('prices');
+      allow update: if can('prices')
+        || (only(['posQty', 'kitchenQty']) && (can('sales') || can('kitchen') || can('void') || can('inventory')));
+    }
+
+    match /inventory/{id} {
+      allow read: if active();
+      allow create: if can('inventory') || can('purchases');
+      allow update: if can('inventory')
+        || (only(['qty', 'cost']) && (can('purchases') || can('kitchen') || can('sales') || can('void')));
+      allow delete: if false;
+    }
+
+    match /orders/{id} {
+      allow read: if active();
+      allow create: if can('sales') && stamped() && request.resource.data.status == 'done'
+        && request.resource.data.balance >= 0 && request.resource.data.total > 0;
+      // Cancel: needs the void permission and a reason. Debt payment: paid can only go up, never above the bill.
+      allow update: if (can('void') && resource.data.status == 'done' && request.resource.data.status == 'void'
+                        && only(['status', 'voidReason', 'voidBy', 'voidByName', 'voidAt', 'balance'])
+                        && request.resource.data.voidBy == request.auth.uid && request.resource.data.voidAt == request.time
+                        && request.resource.data.voidReason.size() > 2)
+                    || (can('receivables') && resource.data.status == 'done' && only(['paid', 'balance', 'pay'])
+                        && request.resource.data.paid > resource.data.paid
+                        && request.resource.data.balance >= 0
+                        && request.resource.data.paid + request.resource.data.balance == resource.data.total);
+      allow delete: if false;
+    }
+
+    match /collections/{id} { allow read: if active(); allow create: if can('receivables') && stamped(); allow update, delete: if false; }
+    match /production/{id}  { allow read: if active(); allow create: if can('kitchen') && stamped(); allow update, delete: if false; }
+    match /transfers/{id}   { allow read: if active(); allow create: if can('kitchen') && stamped(); allow update, delete: if false; }
+    match /writeoffs/{id}   { allow read: if active(); allow create: if (can('kitchen') || can('inventory')) && stamped(); allow update, delete: if false; }
+    match /purchases/{id}   { allow read: if active(); allow create: if can('purchases') && stamped(); allow update, delete: if false; }
+    match /expenses/{id}    { allow read: if active(); allow create: if can('expenses') && stamped(); allow update, delete: if false; }
+    match /adjustments/{id} { allow read: if active(); allow create: if can('inventory') && stamped(); allow update, delete: if false; }
+    match /logs/{id}        { allow read: if isOwner(); allow create: if active() && stamped(); allow update, delete: if false; }
+
+    // Anything else (including old data from the previous version) is closed.
+    match /{document=**} { allow read, write: if false; }
+  }
+}

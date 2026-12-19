@@ -1,13 +1,13 @@
 {
-  "name": "Savoria Operations",
+  "name": "Savoria Restaurant Management",
   "short_name": "Savoria",
-  "description": "Run your restaurant from your phone.",
-  "start_url": "dashboard.html",
+  "description": "Sales, kitchen, inventory and money for your restaurant.",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#14352B",
-  "theme_color": "#14352B",
+  "background_color": "#0B1F3F",
+  "theme_color": "#0B1F3F",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
