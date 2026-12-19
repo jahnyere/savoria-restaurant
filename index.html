@@ -276,6 +276,8 @@ table.fin tr.grand td{border-bottom:3px double var(--ink);font-size:1.05rem}
 .sugg label{display:flex;gap:.6rem;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;font-weight:400;cursor:pointer}
 .sugg label span{display:grid}.sugg small{color:var(--mute)}
 tr.same td{border-top:0}
+.ln.ln7{grid-template-columns:2fr .9fr 1fr 1fr auto 1fr 44px}.ln.ln7 .av{grid-column:1/-1;padding:0}
+.ln.bad{background:var(--badbg);border-radius:10px;outline:2px solid #FCA5A5;outline-offset:4px}
 /* Staff boxes */
 .staff{display:grid;gap:1rem;grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}
 .sbox{border:1px solid var(--line);border-radius:var(--r);padding:1.1rem;display:grid;gap:.8rem;background:#fff}
@@ -322,7 +324,7 @@ tr.same td{border-top:0}
   .card{padding:1rem}
   .kpis{grid-template-columns:1fr 1fr}.kpi b{font-size:1.3rem}
   .foods{grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:.6rem}
-  .ln,.ln.ln5,.ln.ln6{grid-template-columns:1fr 1fr 44px}.ln>:first-child{grid-column:1/-1}.ln .av{grid-column:1/-1;padding:0}
+  .ln,.ln.ln5,.ln.ln6,.ln.ln7{grid-template-columns:1fr 1fr 44px}.ln.ln7 .arrow{display:none}.ln.ln7{grid-template-columns:1fr 1fr}.ln.ln7 .rm{grid-column:1/-1;justify-self:end}.ln>:first-child{grid-column:1/-1}.ln .av{grid-column:1/-1;padding:0}
   .lowbar{margin:.8rem 1rem 0}
   .flow{grid-template-columns:1fr}.flow li:not(:last-child)::after{content:"↓";right:auto;left:1.2rem;top:auto;bottom:-.75rem;transform:none}
   .locs{grid-template-columns:1fr}

@@ -1222,37 +1222,53 @@ function stockCard(i) {
 function moveStockDlg(i0) {
   if (!needBr()) return;
   const L = S.inv.filter((i) => i.active !== false && (+i.qty || 0) > 0); if (!L.length) return toast("There is no stock to move.", true);
+  const locSel = (n, v) => `<select name="${n}">${LOCS.map(([k, t]) => opt(k, t, k === v)).join("")}</select>`;
+  const mvLine = (id = "", fr = "store", to = "freezer") => `<div class="ln ln7"><label>Item<select name="i">${opt("", "Choose item")}${L.map((i) => opt(i.id, i.name, i.id === id)).join("")}</select></label>
+    <label>Quantity<input name="q" type="number" min="0" step="any"></label><label>Unit<select name="u"></select></label>
+    <label>From${locSel("fr", fr)}</label><span class="arrow big" aria-hidden="true">→</span><label>To${locSel("to", to)}</label>
+    <button type="button" class="rm" aria-label="Remove this item">✕</button><span class="hint av"></span></div>`;
+  // Work through the lines in order, so two lines for the same item add up correctly
+  const plan = (f) => { const st = {}, out = [];
+    $$("#mvs .ln", f).forEach((l, k) => { const i = inv(l.querySelector("[name=i]").value); if (!i) return;
+      const U = unitsOf(i), j = Math.min(+l.querySelector("[name=u]").value || 0, U.length - 1), q = r2(num(l.querySelector("[name=q]").value) * U[j][1]);
+      const fr = l.querySelector("[name=fr]").value, to = l.querySelector("[name=to]").value;
+      st[i.id] ||= Object.fromEntries(LOCS.map(([x]) => [x, locQ(i, x)]));
+      const b = { ...st[i.id] }; if (q > 0 && fr !== to) { st[i.id][fr] = r2(st[i.id][fr] - q); st[i.id][to] = r2(st[i.id][to] + q); }
+      out.push({ k, l, i, q, fr, to, b, a: { ...st[i.id] } }); });
+    return out; };
   modal({
-    title: "Move stock",
-    body: `<label>Item<select name="i">${L.map((i) => opt(i.id, i.name, i0 && i.id === i0.id)).join("")}</select></label>
-      <div class="mvrow"><label>From<select name="fr">${LOCS.map(([k, v]) => opt(k, v)).join("")}</select></label><span class="arrow big" aria-hidden="true">→</span>
-      <label>To<select name="to">${LOCS.map(([k, v]) => opt(k, v, k === "freezer")).join("")}</select></label></div>
-      <div class="grid2"><label>Quantity<input name="q" type="number" min="0" step="any"></label><label>Unit<select name="u"></select></label></div>
+    title: "Move stock", submit: "Move all", wide: true,
+    body: `<p class="hint">Add a line for each item you are moving. Each line can have its own places; a new line copies the places from the line above. The total of each item never changes, only where it is kept.</p>
+      <div class="lines" id="mvs">${mvLine(i0?.id || "", i0 && locQ(i0, "store") <= 0 ? bestLoc(i0) : "store", i0?.cat === "Drinks" ? "fridge" : "freezer")}</div>
+      <div><button type="button" class="btn ghost sm" id="mv-a">+ Add another item to move</button></div>
       <label>Note <span class="hint">(optional)</span><input name="n" maxlength="100" placeholder="e.g. Chill for evening service"></label>
-      <div class="mvsum" id="mv-x" aria-live="polite"></div>`,
+      <div id="mv-x" aria-live="polite"></div>`,
     onOpen: (f) => {
-      const item = () => inv(f.i.value);
-      const setI = () => { const i = item(); f.u.innerHTML = unitsOf(i).map(([u, m], j) => opt(j, pl(u, 2))).join(""); f.u.value = unitsOf(i).length > 1 ? "1" : "0";
-        if (locQ(i, f.fr.value) <= 0) f.fr.value = bestLoc(i); if (f.to.value === f.fr.value) f.to.value = f.fr.value === "store" ? (i.cat === "Drinks" ? "fridge" : "freezer") : "store"; up(); };
-      const up = () => {
-        const i = item(), q = num(f.q.value) * unitsOf(i)[+f.u.value][1], fr = f.fr.value, to = f.to.value;
-        const box = (l, after) => `<div class="loc${l === fr ? " out" : l === to ? " in" : ""}"><small>${LOCN[l]}</small><b>${esc(fq(i, Math.max(0, after)))}</b>${l === fr && q ? `<span>−${esc(fq(i, q))}</span>` : l === to && q ? `<span>+${esc(fq(i, q))}</span>` : "<span>&nbsp;</span>"}</div>`;
-        $("#mv-x").innerHTML = `<p class="mute" style="margin-bottom:.6rem">After the move:</p><div class="locs">${LOCS.map(([l]) => box(l, locQ(i, l) - (l === fr ? q : 0) + (l === to && fr !== to ? q : 0))).join("")}</div>
-          ${fr === to ? '<p class="err">Choose two different places.</p>' : q > locQ(i, fr) + 1e-9 ? `<p class="err">Only ${esc(fq(i, Math.max(0, locQ(i, fr))))} in the ${LOCN[fr].toLowerCase()}.</p>` : ""}`;
+      const up = (e) => {
+        $$("#mvs .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=i]").value), us = l.querySelector("[name=u]");
+          if (i && l.dataset.item !== i.id) { const U = unitsOf(i); us.innerHTML = U.map(([u], j) => opt(j, pl(u, 2))).join(""); us.value = String(U.length - 1); l.dataset.item = i.id;
+            const fr = l.querySelector("[name=fr]"); if (locQ(i, fr.value) <= 0) fr.value = bestLoc(i); }
+          if (!i) { us.innerHTML = ""; l.dataset.item = ""; }
+          l.querySelector(".av").textContent = i ? locText(i) : ""; });
+        const P = plan(f), bad = P.filter((x) => x.q > 0 && (x.fr === x.to || x.a[x.fr] < -1e-9));
+        $$("#mvs .ln", f).forEach((l) => l.classList.toggle("bad", bad.some((x) => x.l === l)));
+        $("#mv-x").innerHTML = P.some((x) => x.q > 0) ? `<h3 style="margin:.4rem 0 .6rem">After the move</h3>` + tbl(["Item", "Moving", "Before → after"], P.filter((x) => x.q > 0).map((x) => [esc(x.i.name), `${esc(fq(x.i, x.q))}<br><span class="mv"><span class="b grey">${LOCN[x.fr]}</span><span class="arrow">→</span><span class="b info">${LOCN[x.to]}</span></span>`,
+          x.fr === x.to ? '<span class="err">Choose two different places</span>' : x.a[x.fr] < -1e-9 ? `<span class="err">Only ${esc(fq(x.i, Math.max(0, x.b[x.fr])))} in the ${LOCN[x.fr].toLowerCase()}</span>`
+          : `<small>${LOCN[x.fr]}: ${esc(fq(x.i, x.b[x.fr]))} → <b>${esc(fq(x.i, x.a[x.fr]))}</b><br>${LOCN[x.to]}: ${esc(fq(x.i, x.b[x.to]))} → <b>${esc(fq(x.i, x.a[x.to]))}</b></small>`])) : "";
       };
-      f.i.onchange = setI; f.fr.onchange = up; f.to.onchange = up; f.u.onchange = up; f.q.oninput = up; setI();
+      $("#mv-a").onclick = () => { const last = $$("#mvs .ln", f).slice(-1)[0]; $("#mvs").insertAdjacentHTML("beforeend", mvLine("", last?.querySelector("[name=fr]").value, last?.querySelector("[name=to]").value)); up(); $$("#mvs .ln", f).slice(-1)[0].querySelector("select").focus(); };
+      $("#mvs").onclick = (e) => { if (e.target.closest(".rm") && $$("#mvs .ln", f).length > 1) { e.target.closest(".ln").remove(); up(); } };
+      $("#mvs").addEventListener("change", up); $("#mvs").addEventListener("input", up); up();
     },
     onSubmit: async (f) => {
-      const i = inv(f.i.value), [u, m] = unitsOf(i)[+f.u.value], qn = num(f.q.value), q = r2(qn * m), fr = f.fr.value, to = f.to.value;
-      if (fr === to) fail("Choose two different places."); if (!(q > 0)) fail("Enter the quantity moved.");
-      if (q > locQ(i, fr) + 1e-9) fail(`Only ${fq(i, Math.max(0, locQ(i, fr)))} in the ${LOCN[fr].toLowerCase()}.`);
-      const bt = writeBatch(db), upd = {};
-      if (fr !== "store") upd["cold." + fr] = increment(-q);
-      if (to !== "store") upd["cold." + to] = increment(q);
-      bt.update(doc(db, "inventory", i.id), upd);
-      bt.set(doc(col("moves")), { invId: i.id, name: i.name, from: fr, to, qty: q, useUnit: useUnit(i), text: fq(i, q), note: f.n.value.trim(),
-        fromBefore: fq(i, locQ(i, fr)), fromAfter: fq(i, r2(locQ(i, fr) - q)), toBefore: fq(i, locQ(i, to)), toAfter: fq(i, r2(locQ(i, to) + q)), ...stamp0() });
-      await commit(bt); toast(`${fq(i, q)} of ${i.name} moved: ${LOCN[fr]} → ${LOCN[to]}`);
+      const P = plan(f).filter((x) => x.q > 0); if (!P.length) fail("Choose an item and enter how much you are moving.");
+      P.forEach((x) => { if (x.fr === x.to) fail(`${x.i.name}: choose two different places.`); if (x.a[x.fr] < -1e-9) fail(`${x.i.name}: only ${fq(x.i, Math.max(0, x.b[x.fr]))} in the ${LOCN[x.fr].toLowerCase()}.`); });
+      const bt = writeBatch(db), note = f.n.value.trim();
+      P.forEach((x) => { const upd = {}; if (x.fr !== "store") upd["cold." + x.fr] = increment(-x.q); if (x.to !== "store") upd["cold." + x.to] = increment(x.q);
+        if (Object.keys(upd).length) bt.update(doc(db, "inventory", x.i.id), upd);
+        bt.set(doc(col("moves")), { invId: x.i.id, name: x.i.name, from: x.fr, to: x.to, qty: x.q, useUnit: useUnit(x.i), text: fq(x.i, x.q), note,
+          fromBefore: fq(x.i, x.b[x.fr]), fromAfter: fq(x.i, x.a[x.fr]), toBefore: fq(x.i, x.b[x.to]), toAfter: fq(x.i, x.a[x.to]), ...stamp0() }); });
+      await commit(bt); toast(P.length === 1 ? `${fq(P[0].i, P[0].q)} of ${P[0].i.name} moved: ${LOCN[P[0].fr]} → ${LOCN[P[0].to]}` : `${P.length} items moved.`);
     }
   });
 }
