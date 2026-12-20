@@ -234,7 +234,9 @@ const isLow = (i) => i.active !== false && (+i.qty || 0) <= lowAt(i) && (lowAt(i
 // Quantity in each place. qty is the total; kitchen, fridge and freezer are kept in cold.*; the store holds the rest.
 const locQ = (i, l) => l === "store" ? r2((+i?.qty || 0) - OFFSTORE.reduce((t, k) => t + Math.max(0, +i?.cold?.[k] || 0), 0)) : Math.max(0, +i?.cold?.[l] || 0);
 // Units an item can be counted or bought in: [name, kitchen units in one]
-const unitsOf = (i) => { const u = [[i.unit, per(i)]]; if (per(i) > 1 && i.useUnit && i.useUnit !== i.unit) u.push([i.useUnit, 1]); return u; };
+// Units an item can be bought or counted in: main unit, any extra buying units (e.g. salt by bag or carton), then the kitchen unit
+const altOf = (i) => (i?.alt || []).filter((a) => a && a.unit && +a.per > 0 && a.unit !== i.unit && a.unit !== i.useUnit);
+const unitsOf = (i) => { const u = [[i.unit, per(i)], ...altOf(i).map((a) => [a.unit, +a.per])]; if (per(i) > 1 && i.useUnit && i.useUnit !== i.unit) u.push([i.useUnit, 1]); return u; };
 // Take q kitchen-units out of an item, cold places first or from a named place. Returns the Firestore update and where it came from.
 function takeOut(i, q, from) {
   const order = from ? [from] : COOK_ORDER, took = {}; let left = q;
@@ -1243,7 +1245,7 @@ RENDER.inventory = () => {
     return v ? esc(fq(i, v)) + (n ? `<br><small class="${bad ? "errt" : "mute"}">${esc(n)}</small>` : "") + (bad && !n ? '<br><small class="errt">Check this</small>' : "") : '<span class="mute">—</span>'; };
   const cols = place ? [place] : LOCS.map(([k]) => k);
   $("#i-l").innerHTML = L.length ? `<table><thead><tr><th>Item</th>${cols.map((k) => `<th>${LOCN[k]}</th>`).join("")}<th>Total</th><th>Alert at</th><th>Status</th><th></th></tr></thead><tbody>
-    ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${S.br === "all" && multiBr() ? `<span class="b info">${esc(brName(i.branch))}</span> ` : ""}${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
+    ${L.map((i) => `<tr><td><b>${esc(i.name)}</b><br><small>${S.br === "all" && multiBr() ? `<span class="b info">${esc(brName(i.branch))}</span> ` : ""}${esc(i.cat || "")}${per(i) > 1 ? ` · 1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}${altOf(i).map((x) => ` · 1 ${esc(x.unit)} = ${r2(x.per)} ${esc(pl(i.useUnit, x.per))}`).join("")}` : ""}${i.cost ? ` · ${money(i.cost)} per ${esc(i.unit)}` : ""}</small></td>
       ${cols.map((k) => `<td>${cell(i, k)}</td>`).join("")}<td><b>${esc(fq(i, i.qty || 0))}</b><br><small>${money((i.qty || 0) * costUse(i))}</small></td>
       <td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">Not set</span>'}</td>
       <td>${(i.qty || 0) <= 0 ? '<span class="b bad">Finished</span>' : isLow(i) ? '<span class="b warn">Low</span>' : '<span class="b ok">OK</span>'}</td>
@@ -1274,6 +1276,10 @@ function invDlg(i) {
       <label id="pl">How many <span class="uu"></span> in 1 <span class="ub"></span>?<input name="p" type="number" min="1" step="any" value="${r2(per(i))}"></label>
       <p class="hint">Example: 1 bag of beans = 12 paints; 1 crate of Heineken = 12 bottles; 1 bag of salt = 1,600 tablespoons (1 cup is about 16 tablespoons, 1 tablespoon is 3 teaspoons). Purchases and counts can then use either unit, and the system converts.</p>
       ${n ? "" : '<div id="cv" class="note" hidden aria-live="polite"></div>'}
+      <fieldset style="border:0;padding:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.25rem">Also bought in <span class="hint">(optional, e.g. salt by bag or by carton)</span></legend>
+        ${[0, 1].map((k) => { const a = altOf(i)[k] || {}; return `<div class="grid2"><label>Other unit<select name="au${k}"><option value="">None</option>${UNITS.map((x) => opt(x, x, x === a.unit)).join("")}</select></label>
+        <label>How many <span class="uu"></span> in 1 <span class="aun${k}">${esc(a.unit || "of these")}</span>?<input name="ap${k}" type="number" min="0" step="any" value="${a.per ? r2(a.per) : ""}" data-base="${a.per || ""}"></label></div>`; }).join("")}
+        <p class="hint" style="margin:0">Purchases can then use any of these units. For salt: 1 tablespoon is about 18 g, so 1 kg is about 55 tablespoons. A carton of 20 packets of 500 g (10 kg) is about 550 tablespoons. Check the weight on your carton.</p></fieldset>
       <div class="grid2"><label>Alert me when stock falls to<input name="r" type="number" min="0" step="any" value="${lowAt(i) ? r2(lowSmall ? lowAt(i) : lowAt(i) / per(i)) : ""}" placeholder="e.g. 4"></label>
         <label>Alert unit<select name="ru"></select></label></div>
       <label>Cost per <span class="ub"></span> (₦)<input name="k" type="number" min="0" step="1" value="${Math.round(i.cost || 0) || ""}"></label>
@@ -1287,13 +1293,14 @@ function invDlg(i) {
         if (e && (e.target.name === "u" || e.target.name === "uu")) unitOther(f, [e.target.name]);
         const u = unitVal(f, "u") || "unit", uu = unitVal(f, "uu"), two = uu && uu !== u;
         $$(".ub", f).forEach((x) => (x.textContent = u)); $$(".uu", f).forEach((x) => (x.textContent = pl(uu || "smaller unit", 2)));
-        $("#pl").hidden = !two;
+        $("#pl").hidden = !two; [0, 1].forEach((k) => { const a = f["au" + k].value; $(".aun" + k, f).textContent = a || "of these"; f["ap" + k].closest("label").hidden = !a; });
         const cur = f.ru.value || (lowSmall ? "small" : "big");
         f.ru.innerHTML = opt("big", pl(u, 2), cur === "big") + (two ? opt("small", pl(uu, 2), cur === "small") : "");
         if (!n) {   // changing the kitchen measure of an existing item: suggest the number, then show what gets converted
           const ou = hasSmall ? i.useUnit : i.unit, nu = two ? uu : u;
           if (e && e.target.name === "uu" && two && ou !== nu && convRate(ou, nu)) f.p.value = r2(per(i) * convRate(ou, nu));
-          const fac = (two ? num(f.p.value) : 1) / per(i), cv = $("#cv"); cv.hidden = !(fac > 0 && Math.abs(fac - 1) > 1e-9) && ou === nu;
+          const fac = (two ? num(f.p.value) : 1) / per(i), cv = $("#cv");
+          [0, 1].forEach((k) => { const x = f["ap" + k]; if (x.dataset.base && !x.dataset.ed && fac > 0) x.value = r2(+x.dataset.base * fac); }); cv.hidden = !(fac > 0 && Math.abs(fac - 1) > 1e-9) && ou === nu;
           if (!cv.hidden) {
             const used = recipesUsing(i), tot = +i.qty || 0;
             cv.innerHTML = `<b>The kitchen measure is changing from ${esc(pl(ou, 2))} to ${esc(pl(nu, 2))}.</b> Stock is converted so nothing is lost: ${esc(r2(tot) + " " + pl(ou, tot))} becomes <b>${esc(r2(tot * fac) + " " + pl(nu, tot * fac))}</b>${S.invAll.filter((x) => x.id !== i.id && x.name.toLowerCase() === i.name.toLowerCase()).length ? " (every branch's stock of this item is converted too)" : ""}.
@@ -1303,14 +1310,16 @@ function invDlg(i) {
         }
       };
       f.onchange = (e) => { if (e?.target?.name?.startsWith("rq")) return; if (e?.target?.name === "ps" && e.target.checked && f.hm.value === "store") f.hm.value = "freezer"; up(e); };
-      f.oninput = (e) => { if (e.target.name.endsWith("_o") || e.target.name === "p") up(); }; up();
+      f.oninput = (e) => { if (/^ap\d$/.test(e.target.name)) e.target.dataset.ed = 1; if (e.target.name.endsWith("_o") || e.target.name === "p") up(); }; up();
     },
     onSubmit: async (f) => {
       const name = f.n.value.trim(), u = unitVal(f, "u"); let uu = unitVal(f, "uu"), p = num(f.p.value);
       if (!name || !u) fail("Enter the item name and the unit it is bought in.");
       if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) fail("Enter how many " + pl(uu, 2) + " are in one " + u + ".");
       const low = r2(num(f.r.value) * (f.ru.value === "small" ? 1 : p));
-      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)), home: f.hm.value, perish: f.ps.checked };
+      const alt = [0, 1].map((k) => ({ unit: f["au" + k].value, per: r2(num(f["ap" + k].value)) })).filter((a) => a.unit && a.unit !== u && a.unit !== uu);
+      alt.forEach((a) => { if (!(a.per > 0)) fail(`Enter how many ${pl(uu, 2)} are in 1 ${a.unit}.`); });
+      const d = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low, reorder: r2(low / p), cost: Math.round(num(f.k.value)), home: f.hm.value, perish: f.ps.checked, alt };
       if (n && S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) fail("An item with this name already exists.");
       const bt = writeBatch(db);
       if (n) { const q = r2(num(f.q.value) * p), cold = Object.fromEntries(OFFSTORE.map((k) => [k, f.ql.value === k ? q : 0]));
@@ -1324,7 +1333,7 @@ function invDlg(i) {
           S.invAll.filter((x) => x.name.toLowerCase() === i.name.toLowerCase()).forEach((x) => {
             const own = x.id === i.id, up2 = { unit: u, useUnit: uu, per: p, qty: r2((+x.qty || 0) * fac) };
             OFFSTORE.forEach((k) => { if (+x.cold?.[k]) up2["cold." + k] = r2(+x.cold[k] * fac); });
-            if (own) Object.assign(up2, d, { active: !f.h.checked }); else { up2.low = r2((+x.low || 0) * fac); up2.reorder = d.reorder; }
+            if (own) Object.assign(up2, d, { active: !f.h.checked }); else { up2.low = r2((+x.low || 0) * fac); up2.reorder = d.reorder; up2.alt = alt; }
             bt.update(doc(db, "inventory", x.id), up2); });
           recipesUsing(i).forEach(([m, r], k) => { const v = num(f["rq" + k]?.value ?? r.qty * fac);
             bt.update(doc(db, "menu", m.id), { recipe: (m.recipe || []).map((x) => x === r ? { ...x, qty: r2(v) } : x) }); });
