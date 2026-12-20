@@ -230,6 +230,19 @@ function fq(i, q) {
 }
 const lowAt = (i) => (i.low != null ? +i.low : (+i.reorder || 0) * per(i));   // alert level, in kitchen units
 // Items never bought yet (no stock, no cost) are not alerted as "finished".
+// Sensible "almost finished" levels, in the kitchen unit (e.g. curry: alert when 10 sachets are left, not when you hold 1 carton)
+const ALERT_DEF = { "rice (long grain)": 6, "basmati rice": 3, "ofada rice": 4, "spaghetti": 5, "beans": 4, "garri": 4, "semovita": 3, "pounded yam flour": 3, "flour": 4,
+  "egusi": 4, "ogbono": 4, "vegetable oil": 5, "palm oil": 5, "groundnut oil": 5, "fresh tomatoes": 1, "fresh pepper": 1, "onions": 3, "okra": 1, "ugwu (pumpkin leaf)": 3, "plantain": 10,
+  "tomato paste": 10, "salt": 200, "maggi / seasoning cubes": 30, "curry": 10, "thyme": 10, "crayfish": 4, "chicken": 10, "turkey": 8, "beef": 3, "goat meat": 3, "croaker fish": 5, "catfish": 2,
+  "cooking gas": 3, "takeaway packs": 30, "table water (75cl)": 6, "coca-cola (50cl)": 6, "fanta (50cl)": 6, "sprite (50cl)": 6, "maltina": 6, "chivita juice (1l)": 3,
+  "hollandia yoghurt": 4, "heineken": 6, "guinness stout": 6, "dry pepper (ground)": 3, "sugar": 10, "eggs": 10, "milk (powdered)": 10 };
+// Suggested alert level for any item: from the list above, else about a fifth of one bought unit (at least 1 kitchen unit)
+const suggestLow = (i) => { let d = ALERT_DEF[(i.name || "").toLowerCase()];
+  if (d != null && /salt/i.test(i.name)) d = /teaspoon/.test(i.useUnit) ? 600 : /cup/.test(i.useUnit) ? 12 : /tablespoon/.test(i.useUnit) ? 200 : null;   // salt list value is in tablespoons
+  if (d != null && per(i) > 1 && d >= per(i)) d = null;   // never suggest a full bought unit
+  return d != null ? d : per(i) > 1 ? Math.max(1, Math.round(per(i) / 5)) : lowAt(i) || 1; };
+// An alert level of one whole bought unit or more (for items with a smaller kitchen unit) fires as soon as you have just bought one: usually too high
+const alertTooHigh = (i) => per(i) > 1 && lowAt(i) >= per(i);
 const isLow = (i) => i.active !== false && (+i.qty || 0) <= lowAt(i) && (lowAt(i) > 0 || +i.cost > 0) && !((+i.qty || 0) <= 0 && !(+i.cost > 0));
 // Quantity in each place. qty is the total; kitchen, fridge and freezer are kept in cold.*; the store holds the rest.
 const locQ = (i, l) => l === "store" ? r2((+i?.qty || 0) - OFFSTORE.reduce((t, k) => t + Math.max(0, +i?.cold?.[k] || 0), 0)) : Math.max(0, +i?.cold?.[l] || 0);
@@ -566,9 +579,9 @@ function lowBar(low) {
   b.hidden = !low.length || !seesStock() || S.lowHide;
   if (b.hidden) return;
   b.innerHTML = `<span><b>Low stock:</b> ${low.slice(0, 4).map((i) => esc(lowText(i))).join(" · ")}${low.length > 4 ? ` and ${low.length - 4} more` : ""}. Restock to avoid running out.</span>
-    <button class="btn sm" type="button" id="lowv">See low items</button>${can("purchases") ? '<button class="btn sm" type="button" id="lowr">Restock</button>' : ""}<button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
+    ${can("inventory") && low.some(alertTooHigh) ? '<button class="btn sm" type="button" id="lowa">Check alert levels</button>' : ""}<button class="btn sm" type="button" id="lowv">See low items</button>${can("purchases") ? '<button class="btn sm" type="button" id="lowr">Restock</button>' : ""}<button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
   $("#lowx").onclick = () => { S.lowHide = true; b.hidden = true; };
-  $("#lowv").onclick = showLow; if ($("#lowr")) $("#lowr").onclick = restockDlg;
+  $("#lowv").onclick = showLow; if ($("#lowa")) $("#lowa").onclick = alertDlg; if ($("#lowr")) $("#lowr").onclick = restockDlg;
 }
 // Open Inventory filtered to low or finished items; for staff who cannot open Inventory, show the list in a pop-up
 function showLow() {
@@ -1214,7 +1227,7 @@ SHELL.inventory = () => {
   const mv = can("inventory") || can("moves");
   $("#p-inventory").innerHTML = `<div class="ph"><input type="search" id="i-q" placeholder="Search items, e.g. rice, onions, Maggi, Heineken" style="max-width:380px" aria-label="Search inventory">
     <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All categories</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
-    <span class="sp"></span>${can("purchases") ? '<button class="btn ghost" id="i-rs" hidden>Restock low items</button>' : ""}${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
+    <span class="sp"></span>${can("inventory") ? '<button class="btn ghost" id="i-al">Alert levels</button>' : ""}${can("purchases") ? '<button class="btn ghost" id="i-rs" hidden>Restock low items</button>' : ""}${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
     <div class="kpis" id="i-k"></div>
     <div class="card warnc" id="i-pc" hidden><h2>Perishables to check</h2><p class="mute" style="margin:-.5rem 0 1rem">Fresh meat and fish must be in the freezer, the fridge (up to ${KEEP_DAYS.fridge} days) or the kitchen (same day only). Anything else needs someone to act, so nothing quietly goes missing or spoils.</p><div class="tw" id="i-pl"></div></div>
     <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Kitchen is stock brought in to be cooked soon. Moving stock between places never changes the total.</p>
@@ -1223,7 +1236,7 @@ SHELL.inventory = () => {
   $("#i-q").oninput = RENDER.inventory; $("#i-f").onchange = RENDER.inventory;
   $("#i-pl").onclick = (e) => { const b = e.target.closest("[data-pa]"); if (!b) return; const i = inv(b.dataset.id), l = b.dataset.l;
     if (b.dataset.pa === "m") moveStockDlg(i, l); else adjDlg(i, { loc: l, q: locQ(i, l), r: "Damaged or spoilt", d: "" }); };
-  if ($("#i-rs")) $("#i-rs").onclick = restockDlg;
+  if ($("#i-rs")) $("#i-rs").onclick = restockDlg; if ($("#i-al")) $("#i-al").onclick = alertDlg;
   $("#i-ch").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; S.invChip = b.dataset.c; RENDER.inventory(); };
   $("#i-add") && ($("#i-add").onclick = () => invDlg()); $("#i-sg") && ($("#i-sg").onclick = suggestDlg);
   $("#i-mv") && ($("#i-mv").onclick = () => moveStockDlg());
@@ -1571,6 +1584,36 @@ const lowList = () => S.inv.filter(isLow).sort((a, b) => (+a.qty > 0) - (+b.qty 
 const restockQty = (i) => Math.max(1, Math.ceil((2 * lowAt(i) - Math.max(0, +i.qty || 0)) / per(i)));
 // Last supplier each item was bought from (from the purchases loaded), to group the restock list
 const lastSupplier = (i) => { const P = [...(S.raw.pur || [])].sort((a, b) => b.at - a.at).find((p) => (p.items || []).some((x) => (x.name || "").toLowerCase() === i.name.toLowerCase())); return P ? { name: (P.supplier || "").trim(), phone: P.phone || "" } : null; };
+// Review and set every item's alert level in one place
+function alertDlg() {
+  if (!can("inventory")) return;
+  const L = S.inv.filter((i) => i.active !== false).sort((a, b) => alertTooHigh(b) - alertTooHigh(a) || a.name.localeCompare(b.name)), bad = L.filter(alertTooHigh).length;
+  modal({
+    title: "Alert levels", submit: "Save alert levels", wide: true,
+    body: `<p class="hint" style="margin:0">The alert (voice and red bar) comes on when an item gets down to its alert level. Set it to what is <b>almost finished</b>, not to a full bag or carton. Example: curry comes 50 sachets to a carton; alert at 10 sachets, so buying 1 carton does not trigger it.</p>
+      ${bad ? `<div class="note warn"><b>${bad} item${bad > 1 ? "s are" : " is"} set to alert at a full ${bad > 1 ? "bag/carton or more" : "bought unit or more"}</b>, so ${bad > 1 ? "they show" : "it shows"} as low right after buying. A suggested level is filled in for ${bad > 1 ? "them" : "it"} (marked “Changed”). Check and save.</div>` : '<div class="note">All alert levels look reasonable. Change any you like.</div>'}
+      <div class="tw"><table><thead><tr><th>Item</th><th>In stock</th><th>Alert now</th><th>Alert when down to</th><th></th></tr></thead><tbody>
+      ${L.map((i, k) => { const nv = alertTooHigh(i) ? suggestLow(i) : lowAt(i); return `<tr data-id="${i.id}"><td><b>${esc(i.name)}</b><br><small class="mute">${per(i) > 1 ? `1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : esc(pl(i.unit, 2))}</small></td>
+        <td>${esc(fq(i, Math.max(0, +i.qty || 0)))}</td><td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">No alert</span>'}${alertTooHigh(i) ? '<br><span class="b warn">Too high</span>' : ""}</td>
+        <td><div class="row" style="flex-wrap:nowrap;gap:.4rem;align-items:center"><input name="a${k}" type="number" min="0" step="any" value="${r2(nv)}" data-old="${r2(lowAt(i))}" style="max-width:110px" aria-label="Alert level for ${esc(i.name)} in ${esc(pl(i.useUnit || i.unit, 2))}"><span>${esc(pl(i.useUnit || i.unit, 2))}</span></div><small class="mute" data-eq></small></td>
+        <td><span class="b info" data-ch${Math.abs(nv - lowAt(i)) > 1e-9 ? "" : " hidden"}>Changed</span></td></tr>`; }).join("")}</tbody></table></div>
+      <p class="hint">0 means no alert for that item.</p>`,
+    onOpen: (f) => {
+      const up = () => $$("tbody tr", f).forEach((tr) => { const i = inv(tr.dataset.id), x = tr.querySelector("input"), v = num(x.value);
+        tr.querySelector("[data-ch]").hidden = Math.abs(v - +x.dataset.old) < 1e-9; tr.querySelector("[data-eq]").textContent = per(i) > 1 && v ? `= ${r2(v / per(i))} ${pl(i.unit, v / per(i))}` : ""; });
+      f.addEventListener("input", up); up();
+    },
+    onSubmit: async (f) => {
+      const ch = $$("tbody tr", f).map((tr) => { const x = tr.querySelector("input"); return { i: inv(tr.dataset.id), v: num(x.value), old: +x.dataset.old }; }).filter((c) => Math.abs(c.v - c.old) > 1e-9);
+      if (!ch.length) fail("Nothing changed.");
+      ch.forEach((c) => { if (c.v < 0) fail(`The alert level for ${c.i.name} cannot be below 0.`); });
+      const bt = writeBatch(db);
+      ch.forEach((c) => bt.update(doc(db, "inventory", c.i.id), { low: r2(c.v), reorder: r2(c.v / per(c.i)) }));
+      lg(bt, "Changed alert levels", ch.map((c) => `${c.i.name}: ${fq(c.i, c.old)} → ${fq(c.i, c.v)}`).join("; "));
+      await commit(bt); toast(`${ch.length} alert level${ch.length > 1 ? "s" : ""} saved.`);
+    }
+  });
+}
 function restockDlg() {
   if (!can("purchases")) return toast("You do not have permission to record purchases.", true);
   const L = lowList(); if (!L.length) return toast("Nothing is low right now.");
@@ -1732,7 +1775,7 @@ function suggestDlg() {
     onSubmit: async (f) => {
       const pick = $$("input[name=g]:checked", f).map((c) => L[+c.value]); if (!pick.length) fail("Tick at least one item.");
       const bt = writeBatch(db);
-      pick.forEach(([name, cat, unit, useUnit, p]) => bt.set(doc(col("inventory")), { name, cat, unit, useUnit, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" }));
+      pick.forEach(([name, cat, unit, useUnit, p]) => bt.set(doc(col("inventory")), { name, cat, unit, useUnit, per: p, low: suggestLow({ name, useUnit, per: p }), reorder: r2(suggestLow({ name, useUnit, per: p }) / p), cost: 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" }));
       lg(bt, "Added inventory items", pick.map((x) => x[0]).join(", ")); await commit(bt); toast(`${pick.length} item${pick.length > 1 ? "s" : ""} added.`);
     }
   });
@@ -2356,7 +2399,7 @@ async function seed() {
     ["yog", "Hollandia yoghurt", "Drinks", "carton", "bottle", 12, 1], ["heineken", "Heineken", "Drinks", "crate", "bottle", 12, 1], ["guinness", "Guinness stout", "Drinks", "crate", "bottle", 12, 1]
   ];
   const ids = {}, bt = writeBatch(db);
-  I.forEach(([k, name, cat, unit, uu, p, r]) => { const ref = doc(col("inventory")); ids[k] = ref.id; bt.set(ref, { name, cat, unit, useUnit: uu, per: p, reorder: r, cost: 0, qty: 0, active: true }); });
+  I.forEach(([k, name, cat, unit, uu, p, r]) => { const ref = doc(col("inventory")); ids[k] = ref.id; const low = suggestLow({ name, useUnit: uu, per: p, reorder: r }); bt.set(ref, { name, cat, unit, useUnit: uu, per: p, low, reorder: r2(low / p), cost: 0, qty: 0, active: true }); });
   const R = (o) => Object.entries(o).map(([k, q]) => ({ inv: ids[k], qty: q }));
   // name, category, price, sold per, kind, container, per container, recipe (per container) or store item
   const M = [
