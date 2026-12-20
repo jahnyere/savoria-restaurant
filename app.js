@@ -1267,7 +1267,7 @@ RENDER.inventory = () => {
     && (!f || f === "hidden" || i.cat === f)
     && (!ch || (place ? locQ(i, place) > 0 : ch === "low" ? isLow(i) : ch === "chk" ? perishIssues(i).length > 0 : (+i.qty || 0) <= 0)));
   if ($("#i-al")) { const n = S.inv.filter((i) => i.active !== false && alertNeedsLook(i)).length; $("#i-al").textContent = n ? `Alert levels (${n} to check)` : "Alert levels"; }
-  if ($("#i-rs")) { const n = lowList().length; $("#i-rs").hidden = !n; $("#i-rs").textContent = `Restock low items (${n})`; }
+  if ($("#i-rs")) { const n = lowList().length; $("#i-rs").hidden = !n; $("#i-rs").textContent = `Restock finished & low (${n})`; }
   const PI = S.inv.flatMap((i) => perishIssues(i).map(([l, m]) => [i, l, m]));
   $("#i-pc").hidden = !PI.length; const cb = $('#i-ch [data-c="chk"]'); cb.textContent = "Perishables to check" + (PI.length ? ` (${PI.length})` : "");
   $("#i-pl").innerHTML = PI.length ? tbl(["Item", "Place", "Quantity", "Problem", ""], PI.map(([i, l, m]) => [`<b>${esc(i.name)}</b>${S.br === "all" && multiBr() ? ` <span class="b info">${esc(brName(i.branch))}</span>` : ""}`, esc(LOCN[l]), esc(fq(i, locQ(i, l))), `<span class="errt">${esc(m)}</span>`,
@@ -1547,7 +1547,7 @@ SHELL.purchases = () => {
 const purItems = (p) => (p.items || []).map((i) => `${r2(i.qty)} ${pl(i.unit, i.qty)} ${i.name} @ ${money(i.cost)}${i.to && i.to !== "store" ? " → " + LOCN[i.to].toLowerCase() : ""}`).join(", ");
 const goodsDebts = () => S.debts.filter((d) => d.status === "open" && d.type === "in" && (d.items || []).some((i) => i.qty > 0));
 RENDER.purchases = () => {
-  { const n = lowList().length, b = $("#pu-rs"); b.hidden = !n; b.textContent = `Restock low items (${n})`; }
+  { const n = lowList().length, b = $("#pu-rs"); b.hidden = !n; b.textContent = `Restock finished & low (${n})`; }
   const q = ($("#pu-q")?.value || "").trim().toLowerCase();
   const P = S.pur.filter((p) => !q || [p.supplier, p.phone, purItems(p)].join(" ").toLowerCase().includes(q));
   $$("#pu-r button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.r === (S.rkey || "today")));
@@ -1599,7 +1599,8 @@ const supBlock = (k, rm) => `<section class="sup" data-k="${k}"><div class="ph">
   <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.4rem">Have this supplier's goods arrived?</legend>
     <div class="methods"><label><input type="radio" name="dv${k}" value="yes" checked><span>Yes, received now</span></label><label><input type="radio" name="dv${k}" value="no"><span>Paid, waiting for delivery</span></label></div></fieldset></section>`;
 // Low or finished items, with a suggested quantity (in the unit it is bought in) that brings stock back to about twice the alert level
-const lowList = () => S.inv.filter(isLow).sort((a, b) => (+a.qty > 0) - (+b.qty > 0) || a.name.localeCompare(b.name));
+// Everything that needs buying: finished items (including ones never bought yet) and low items. Finished first.
+const lowList = () => S.inv.filter((i) => i.active !== false && (isLow(i) || (+i.qty || 0) <= 0)).sort((a, b) => (+a.qty > 0) - (+b.qty > 0) || a.name.localeCompare(b.name));
 const restockQty = (i) => Math.max(1, Math.ceil((2 * lowAt(i) - Math.max(0, +i.qty || 0)) / per(i)));
 // Last supplier each item was bought from (from the purchases loaded), to group the restock list
 const lastSupplier = (i) => { const P = [...(S.raw.pur || [])].sort((a, b) => b.at - a.at).find((p) => (p.items || []).some((x) => (x.name || "").toLowerCase() === i.name.toLowerCase())); return P ? { name: (P.supplier || "").trim(), phone: P.phone || "" } : null; };
@@ -1635,7 +1636,7 @@ function alertDlg() {
 }
 function restockDlg() {
   if (!can("purchases")) return toast("You do not have permission to record purchases.", true);
-  const L = lowList(); if (!L.length) return toast("Nothing is low right now.");
+  const L = lowList(); if (!L.length) return toast("Nothing is low or finished right now.");
   purDlg(L);
 }
 function purDlg(pre) {
@@ -1643,9 +1644,9 @@ function purDlg(pre) {
   if (pre && !Array.isArray(pre)) pre = null;   // called from a button click
   const SUP = suppliers();
   modal({
-    title: pre ? `Restock low items (${pre.length})` : "New purchase", submit: "Save purchase", wide: true,
+    title: pre ? `Restock finished and low items (${pre.length})` : "New purchase", submit: "Save purchase", wide: true,
     body: `<datalist id="supl">${Object.keys(SUP).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
-      ${pre ? `<div class="note">All low or finished items are listed below${pre.some(lastSupplier) ? ", grouped by the supplier you last bought them from" : ""}, with a suggested quantity (enough to get back to about twice the alert level). <b>Remove (✕) anything you do not want to buy now</b>, change quantities and prices, then save. Items you remove stay on the low list.</div>` : ""}
+      ${pre ? `<div class="note">All finished and low items are listed below (finished ones first)${pre.some(lastSupplier) ? ", grouped by the supplier you last bought them from" : ""}, with a suggested quantity (enough to get back to about twice the alert level). <b>Remove (✕) anything you do not want to buy now</b>, change quantities and prices, then save. Items you remove stay on the low list.</div>` : ""}
       <p class="hint">Add one section per supplier. Put everything bought from the same place in the same section. Buy in any unit an item has (bags or paints, crates or bottles); the system converts. Missing item? Choose “+ Add a new item…” in the list. <b>Put in</b> starts at each item's usual place (fresh meat and fish: Freezer); choose <b>Kitchen</b> for anything going straight to the pot.</p>
       <div id="sups">${supBlock(0)}</div><div><button type="button" class="btn ghost" id="sup-a">+ Add another supplier</button></div>
       <div class="sum"><div class="big"><span>Total for this trip</span><span id="pl-t">₦0</span></div><div class="mute" id="pl-n"></div></div>
@@ -1695,7 +1696,7 @@ function purDlg(pre) {
       const secs = $$(".sup", f).map((sec, j) => ({ sec, j, name: sec.querySelector("[name=s]").value.trim(), ph: sec.querySelector("[name=ph]").value.trim(), items: lineItems(sec) }));
       const used = secs.filter((x) => x.items.length || (x.name && !x.sec.dataset.auto));
       if (!used.length) fail("Add a supplier and at least one item.");
-      used.forEach((x) => { if (!x.name) fail(`Enter the name of supplier ${x.j + 1}.`); if (!x.items.length) fail(`Add at least one item with a quantity for ${x.name}.`); });
+      used.forEach((x) => { if (!x.name) fail(`Enter the name of supplier ${x.j + 1}.`); if (!x.items.length) fail(`Add at least one item with a quantity for ${x.name}.`); x.items.forEach((i) => { if (!(i.cost > 0)) fail(`Enter the price per ${i.unit} for ${i.name} (from ${x.name}).`); }); });
       const plan = used.map((x) => { const total = sum(x.items, (i) => i.total), pay = outPayRead(x.sec, total), got = x.sec.querySelector('input[name^="dv"]:checked').value === "yes";
         if (!got && pay.owe > 0) fail(`${x.name}: goods waiting for delivery must be fully paid first.`); return { ...x, total, pay, got }; });
       const owing = plan.filter((x) => x.pay.owe > 0 && !x.ph);
