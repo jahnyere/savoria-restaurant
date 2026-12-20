@@ -1675,18 +1675,21 @@ function purDlg(pre) {
         if (e.target.closest("[data-addln]")) { sec.querySelector(".lines").insertAdjacentHTML("beforeend", purLine()); up(); $$(".ln", sec).slice(-1)[0].querySelector("select").focus(); }
         else if (e.target.closest(".rm") && $$(".ln", sec).length > 1) { e.target.closest(".ln").remove(); up(); }
         else if (e.target.closest(".rm")) { const l = e.target.closest(".ln"); l.querySelector("[name=pi]").value = ""; l.querySelector("[name=pq]").value = ""; l.querySelector("[name=pc]").value = ""; const a = l.querySelector(".av"); if (a) a.remove(); up(); }
-        else if (e.target.closest("[data-rmsup]")) { sec.remove(); $$(".sup h3", f).forEach((h, j) => (h.textContent = "Supplier " + (j + 1))); up(); }
+        else if (e.target.closest("[data-rmsup]")) { sec.remove(); supHeads(); up(); }
       };
       $("#sups").addEventListener("change", up); $("#sups").addEventListener("input", up);
+      const supHeads = () => $$(".sup", f).forEach((x, j) => (x.querySelector("h3").textContent = `Supplier ${j + 1}` + (x.dataset.cat ? ` · ${x.dataset.cat}` : "")));
       if (pre) {   // fill one section per last supplier; items never bought (or not in the loaded period) go in a section of their own
-        const G = new Map(); pre.forEach((i) => { const ls = lastSupplier(i), key = ls?.name || ""; if (!G.has(key)) G.set(key, { phone: ls?.phone || "", items: [] }); G.get(key).items.push(i); });
-        const groups = [...G.entries()].sort((a, b) => (a[0] === "") - (b[0] === ""));
+        // known supplier → its own section; no supplier yet → one section per category (food stuff, vegetables, drinks…)
+        const G = new Map(); pre.forEach((i) => { const ls = lastSupplier(i), key = ls?.name ? "s:" + ls.name : "c:" + (i.cat || "Other"); if (!G.has(key)) G.set(key, { phone: ls?.phone || "", items: [] }); G.get(key).items.push(i); });
+        const groups = [...G.entries()].sort((a, b) => (a[0][0] === "c") - (b[0][0] === "c") || a[0].localeCompare(b[0])).map(([key, g]) => [key.slice(2), g, key[0] === "c"]);
         $("#sups").innerHTML = groups.map((g, j) => supBlock(j, groups.length > 1)).join(""); k = groups.length;
-        groups.forEach(([name, g], j) => { const sec = $$(".sup", f)[j]; sec.dataset.auto = 1; sec.querySelector("[name=s]").value = name; sec.querySelector("[name=ph]").value = g.phone;
+        groups.forEach(([name, g, byCat], j) => { const sec = $$(".sup", f)[j]; sec.dataset.auto = 1; sec.querySelector("[name=s]").value = byCat ? "" : name; sec.querySelector("[name=ph]").value = g.phone;
+          if (byCat) { sec.dataset.cat = name; sec.querySelector("[name=s]").placeholder = `Who sells you ${name.toLowerCase()}?`; }
           sec.querySelector(".lines").innerHTML = g.items.map(() => purLine()).join("");
           $$(".ln", sec).forEach((l, n) => { const i = g.items[n]; l.querySelector("[name=pi]").value = i.id; l.insertAdjacentHTML("beforeend", `<small class="av mute">Left: ${esc((+i.qty || 0) <= 0 ? "none (finished)" : fq(i, i.qty))} · alert at ${esc(fq(i, lowAt(i)))}</small>`); });
           wire(sec); });
-        up();
+        supHeads(); up();
         $$(".sup .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value); if (i) { l.querySelector("[name=pq]").value = restockQty(i); } });
         up();
       } else wire($(".sup", f));
