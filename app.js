@@ -57,6 +57,7 @@ const PERMS = [
   ["sales", "Sell", "Open a till and sell food and drinks"],
   ["orders", "History", "See past sales and reprint receipts"],
   ["void", "Cancel", "Cancel (void) a sale, with a reason"],
+  ["payfix", "Fix pay", "Correct how a sale was paid (e.g. cash entered instead of transfer). Same amount, with a reason. Not their own sales, and only while that till is open"],
   ["kitchen", "Cook", "Record cooking (takes ingredients out of stock)"],
   ["counter", "Counter", "Send cooked food to the counter and count what is left there"],
   ["writeoff", "Write-off", "Write off spoilt, burnt or free food"],
@@ -72,9 +73,9 @@ const PERMS = [
 const PERMN = Object.fromEntries(PERMS.map((p) => [p[0], p[1]]));
 // Default role templates, from most to least access. The owner can change the boxes in Admin settings.
 const ROLES = [
-  ["manager", "Manager", ["dashboard", "sales", "orders", "void", "kitchen", "counter", "writeoff", "moves", "inventory", "purchases", "expenses", "debts", "reports", "camera"]],
+  ["manager", "Manager", ["dashboard", "sales", "orders", "void", "payfix", "kitchen", "counter", "writeoff", "moves", "inventory", "purchases", "expenses", "debts", "reports", "camera"]],
   ["accountant", "Accountant", ["dashboard", "orders", "purchases", "expenses", "debts", "reports"]],
-  ["supervisor", "Supervisor", ["dashboard", "sales", "orders", "counter", "moves"]],
+  ["supervisor", "Supervisor", ["dashboard", "sales", "orders", "payfix", "counter", "moves"]],
   ["cashier", "Cashier", ["sales", "orders"]],
   ["storekeeper", "Storekeeper", ["inventory", "moves", "purchases"]],
   ["kitchen", "Chef / Kitchen", ["kitchen", "counter", "writeoff", "moves"]],
@@ -260,6 +261,7 @@ function range() {
   switch (S.rkey) {
     case "yday": f = to = addDays(t, -1); label = "Yesterday"; break;
     case "7": f = addDays(t, -6); label = "Last 7 days"; break;
+    case "week": f = addDays(t, -((new Date(t + "T12:00:00Z").getUTCDay() + 6) % 7)); label = "This week"; break;
     case "month": f = t.slice(0, 8) + "01"; label = "This month"; break;
     case "lmonth": { to = addDays(t.slice(0, 8) + "01", -1); f = to.slice(0, 8) + "01"; label = "Last month"; break; }
     case "custom": f = S.rfrom || t; to = S.rto || f; if (to < f) [f, to] = [to, f]; label = "Custom"; break;
@@ -450,6 +452,7 @@ function startApp() {
     S.subs.push(onSnapshot(col("menu"), (s) => { S.menuRaw = rows(s).sort((a, b) => catSort(a.cat || "", b.cat || "") || a.name.localeCompare(b.name)); S.menu = S.menuRaw.map(menuView); paint(); }, console.error));
     S.subs.push(onSnapshot(col("inventory"), (s) => { S.invAll = rows(s).sort((a, b) => a.name.localeCompare(b.name)); S.inv = S.invAll.filter(inBr); lowCheck(); paint(); }, console.error));
     if (can("debts") || can("purchases") || can("dashboard") || can("reports")) S.subs.push(onSnapshot(query(col("debts"), orderBy("at", "desc"), limit(800)), (s) => { S.raw.debts = rows(s).sort((a, b) => a.at - b.at); S.debts = S.raw.debts.filter(inBr); paint(); }, console.error));
+    if (can("payfix")) S.subs.push(onSnapshot(query(col("tills"), where("status", "==", "open")), (s) => { S.tillsAll = rows(s); paint(); }, console.error));
     if (can("sales")) S.subs.push(onSnapshot(query(col("tills"), where("by", "==", S.u.uid), where("status", "==", "open")), (s) => { S.myTills = rows(s); S.till = S.myTills.find((t) => (t.branch || "main") === curB()) || null; paint(); }, console.error));
     if (OWNER) {
       S.subs.push(onSnapshot(col("users"), (s) => { S.staff = s.docs.map((d) => ({ id: d.id, ...d.data() })); if (!S.staffDirty) paint(); }, console.error));
@@ -914,7 +917,7 @@ SHELL.orders = () => {
   $("#o-l").onclick = (e) => {
     const t = e.target.closest("button"); if (!t) return;
     const o = S.orders.find((x) => x.id === t.dataset.id); if (!o) return;
-    if (t.dataset.a === "r") showReceipt(o, true); else if (t.dataset.a === "v") voidSale(o);
+    if (t.dataset.a === "r") showReceipt(o, true); else if (t.dataset.a === "v") voidSale(o); else if (t.dataset.a === "p") payFixDlg(o);
   };
   $("#o-x").onclick = () => {
     const r = [["Receipt", "Date", "Time (WAT)", "Served by", "Items", "Total", "Cash", "POS", "Transfer", "Method", "Reference", "Status", "Cancelled by", "Cancel reason"]];
@@ -933,9 +936,46 @@ RENDER.orders = () => {
   $("#o-l").innerHTML = L.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th><th>Served by</th><th></th></tr></thead><tbody>
     ${L.map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fShort(o.at)}${o.note ? " · " + esc(o.note) : ""}</small></td><td>${esc(itemsText(o))}</td>
     <td class="n">${money(o.total)}</td>
-    <td>${payBadge(o)}<br><small>${esc(payText(o))}</small>${o.status === "void" ? `<br><small>By ${esc(o.voidByName || "")}: ${esc(o.voidReason || "")}</small>` : ""}</td><td>${esc(o.byName || "")}</td>
-    <td><div class="row"><button class="btn ghost sm" data-a="r" data-id="${o.id}">Receipt</button>${o.status !== "void" && can("void") ? `<button class="btn danger sm" data-a="v" data-id="${o.id}">Cancel sale</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : empty("No sales match. Change the search or the date range.");
+    <td>${payBadge(o)}<br><small>${esc(payText(o))}</small>${(o.fixes || []).length ? `<br><span class="b warn">Payment corrected</span><br><small>${(o.fixes || []).map((x) => `${esc(x.from)} → ${esc(x.to)} by ${esc(x.byName)} (${fShort(new Date(x.at))}): ${esc(x.reason)}`).join("<br>")}</small>` : ""}${o.status === "void" ? `<br><small>By ${esc(o.voidByName || "")}: ${esc(o.voidReason || "")}</small>` : ""}</td><td>${esc(o.byName || "")}</td>
+    <td><div class="row"><button class="btn ghost sm" data-a="r" data-id="${o.id}">Receipt</button>${payFixOK(o) ? `<button class="btn ghost sm" data-a="p" data-id="${o.id}">Fix payment</button>` : ""}${o.status !== "void" && can("void") ? `<button class="btn danger sm" data-a="v" data-id="${o.id}">Cancel sale</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : empty("No sales match. Change the search or the date range.");
 };
+// Who may correct a sale's payment method: the owner any time; others with "Fix pay" for someone else's sale while its till is still open
+const tillOpen = (o) => !!o.tillId && (S.tillsAll || []).some((t) => t.id === o.tillId && t.status === "open");
+const payFixOK = (o) => o.status !== "void" && can("payfix") && (OWNER || (o.by !== S.u.uid && tillOpen(o)));
+function payFixDlg(o) {
+  const total = o.total, cur = METHODS.find((m) => m[1] === o.method) || METHODS[0];
+  modal({
+    title: "Fix payment for " + esc(o.no), submit: "Save correction", wide: true,
+    body: `<div class="sum"><div class="big"><span>Sale total</span><span>${money(total)}</span></div><div class="mute">${esc(itemsText(o))} · served by ${esc(o.byName || "")}, ${fShort(o.at)}</div></div>
+      <p>Recorded as <b>${esc(o.method || "")}</b> (${esc(payText(o))}). Choose how the customer really paid. The amount stays the same; only the method changes. The correction is recorded with your name, the time and the reason, and shows on the sale.</p>
+      ${!tillOpen(o) ? '<div class="note warn">This till is already closed. Its closing figures will not change, but sales and cash reports will use the corrected method.</div>' : ""}
+      <fieldset style="border:0;display:grid;gap:.5rem;padding:0"><legend style="font-weight:600;margin-bottom:.5rem">How did the customer pay?</legend>
+      <div class="methods">${METHODS.map((m) => `<label><input type="radio" name="method" value="${m[0]}"${m[0] === cur[0] ? " checked" : ""}><span>${m[1]}</span></label>`).join("")}</div></fieldset>
+      <div class="grid2"><label data-f="a"><span id="pf-a">Amount</span><input name="a" type="number" min="0" step="1"></label><label data-f="b"><span id="pf-b">Rest</span><input name="b" type="number" readonly tabindex="-1"></label></div>
+      <label>Transfer or POS reference <span class="hint">(optional)</span><input name="ref" maxlength="40" value="${esc(o.ref || "")}"></label>
+      <label>Reason<select name="r"><option value="">Choose a reason</option><option>Wrong payment button pressed</option><option>Customer changed how they paid</option><option>Transfer or POS failed, paid another way</option><option>Other</option></select></label>
+      <label>Details<input name="d" maxlength="120" placeholder="e.g. Customer showed transfer alert, GTBank"></label>`,
+    onOpen: (f) => {
+      const up = (reset) => { const m = METHODS.find((x) => x[0] === f.method.value), two = m[2].length > 1;
+        $("[data-f=b]", f).hidden = !two; $("#pf-a").textContent = `${PLAB[m[2][0]]} amount (₦)`; if (two) $("#pf-b").textContent = `${PLAB[m[2][1]]} amount (₦)`;
+        if (reset) f.a.value = two ? Math.round(o.pay?.[m[2][0]] || 0) || "" : total;
+        f.a.readOnly = !two; f.b.value = two ? Math.max(0, total - Math.round(num(f.a.value))) : ""; };
+      f.addEventListener("change", (e) => { if (e.target.name === "method") up(true); }); f.a.oninput = () => up(false); up(true);
+    },
+    onSubmit: async (f) => {
+      const m = METHODS.find((x) => x[0] === f.method.value), a = Math.round(num(f.a.value)), pay = { cash: 0, pos: 0, transfer: 0 };
+      if (m[2].length > 1) { if (!(a > 0 && a < total)) fail(`Enter the ${PLAB[m[2][0]]} part (more than ₦0 and less than ${money(total)}).`); pay[m[2][0]] = a; pay[m[2][1]] = total - a; } else pay[m[2][0]] = total;
+      if (["cash", "pos", "transfer"].every((k) => (o.pay?.[k] || 0) === pay[k])) fail("That is how it is already recorded. Choose a different method or amounts.");
+      if (!f.r.value) fail("Choose a reason."); if (f.r.value === "Other" && !f.d.value.trim()) fail("Explain the reason.");
+      const reason = f.r.value + (f.d.value.trim() ? ": " + f.d.value.trim() : ""), was = `${o.method} (${payText(o)})`, now = `${m[1]} (${payText({ pay })})`;
+      const bt = writeBatch(db);
+      bt.update(doc(db, "orders", o.id), { method: m[1], pay, tendered: pay.cash, change: 0, ref: f.ref.value.trim(),
+        fixes: [...(o.fixes || []), { from: was, to: now, reason, by: S.u.uid, byName: byName(), at: Date.now() }] });
+      lg(bt, "Corrected payment method", `${o.no} · ${money(total)} · ${was} → ${now} · ${reason}`);
+      await commit(bt); toast("Payment corrected");
+    }
+  });
+}
 function voidSale(o) {
   modal({
     title: "Cancel sale " + esc(o.no), submit: "Cancel this sale", danger: true,
@@ -1044,15 +1084,18 @@ function cookDlg() {
         const er = f.closest("dialog")?.querySelector(".err"); if (er) er.textContent = "";
         Bs.forEach((B, k) => { const x = R[k], dup = seen[x.m.id]; seen[x.m.id] = 1;
           B.querySelector(".ckn").textContent = `Food ${k + 1}: ${x.m.name}`; B.querySelector(".ck-rm").hidden = Bs.length < 2; B.classList.toggle("bad", !!dup);
-          B.querySelector(".ck-x").innerHTML = dup ? `<b>${esc(x.m.name)}</b> is already listed above. Put it all in one food block.` : `Expected <b>${x.units} ${esc(x.m.unit || "plate")}s</b> (${r2(x.c)} ${esc(x.m.container || "cooler")} × ${r2(x.m.perC || 0)}) · Sales value <b>${money(x.units * x.m.price)}</b>${x.cost ? ` · Ingredient cost ${money(x.cost)} · Expected gain <b>${money(x.units * x.m.price - x.cost)}</b>` : ""}`; });
+          const cx = B.querySelector(".ck-x"), ch = dup ? `<b>${esc(x.m.name)}</b> is already listed above. Remove this one, or change it to another food. <button type="button" class="btn danger sm ck-rm" style="margin-left:.5rem">Remove this one</button>` : `Expected <b>${x.units} ${esc(x.m.unit || "plate")}s</b> (${r2(x.c)} ${esc(x.m.container || "cooler")} × ${r2(x.m.perC || 0)}) · Sales value <b>${money(x.units * x.m.price)}</b>${x.cost ? ` · Ingredient cost ${money(x.cost)} · Expected gain <b>${money(x.units * x.m.price - x.cost)}</b>` : ""}`; if (cx.dataset.h !== ch) { cx.innerHTML = ch; cx.dataset.h = ch; } });
         // all ingredients together, per place, against what is there
         const T = {}; R.forEach((x) => x.ings.forEach((g) => { const k = g.id + "|" + g.fr; T[k] = (T[k] || 0) + g.q; }));
         const rows = Object.entries(T).map(([k, q]) => { const [id, fr] = k.split("|"), i = inv(id), have = locQ(i, fr), ok = q <= have + 1e-9;
           return [esc(i.name), esc(LOCN[fr]), esc(fq(i, q)), esc(fq(i, Math.max(0, have))), ok ? '<span class="b ok">Enough</span>' : `<span class="b bad">Short by ${esc(fq(i, q - have))}</span>${OFFSTORE.concat("store").some((l) => l !== fr && locQ(i, l) > 0) ? `<br><small class="mute">${esc(locText(i))}. Add another line for the rest from there.</small>` : ""}`]; });
-        const tv = sum(R, (x) => x.units * x.m.price), tc = sum(R, (x) => x.cost);
-        $("#ck-sum").innerHTML = `<div class="card" style="padding:1rem;display:grid;gap:1rem"><h3 style="margin:0">Summary of this cooking</h3>
-          ${tbl(["Food", "Cooked", "#Plates expected", "#Sales value", "#Ingredient cost"], R.map((x) => [esc(x.m.name), esc(`${r2(x.c)} ${x.m.container || "cooler"}${x.c === 1 ? "" : "s"}`), `${x.units} ${esc(x.m.unit || "plate")}s`, money(x.units * x.m.price), x.cost ? money(x.cost) : "—"]).concat([[`<b>Total (${R.length} food${R.length > 1 ? "s" : ""})</b>`, "", "", `<b>${money(tv)}</b>`, `<b>${money(tc)}</b>`]]))}
+        const tv = sum(R, (x) => x.units * x.m.price), tc = sum(R, (x) => x.cost), s2 = {}, seenTwice = R.map((x) => { const d = !!s2[x.m.id]; s2[x.m.id] = 1; return d; });
+        const html = `<div class="card" style="padding:1rem;display:grid;gap:1rem"><h3 style="margin:0">Summary of this cooking</h3>
+          ${tbl(["Food", "Cooked", "#Plates expected", "#Sales value", "#Ingredient cost", ""], R.map((x, k) => [esc(x.m.name) + (seenTwice[k] ? ' <span class="b bad">Listed twice</span>' : ""), esc(`${r2(x.c)} ${x.m.container || "cooler"}${x.c === 1 ? "" : "s"}`), `${x.units} ${esc(x.m.unit || "plate")}s`, money(x.units * x.m.price), x.cost ? money(x.cost) : "—",
+            `<div class="row" style="justify-content:flex-end"><button type="button" class="btn ghost sm" data-ck="e" data-k="${k}">Edit</button>${R.length > 1 ? `<button type="button" class="btn danger sm" data-ck="r" data-k="${k}" aria-label="Remove ${esc(x.m.name)}">Remove</button>` : ""}</div>`]).concat([[`<b>Total (${R.length} food${R.length > 1 ? "s" : ""})</b>`, "", "", `<b>${money(tv)}</b>`, `<b>${money(tc)}</b>`, ""]]))}
           ${rows.length ? `<div><b>Ingredients taken (all foods together)</b>${tbl(["Item", "From", "Taking", "There now", "Check"], rows)}</div>` : ""}</div>`;
+        // Only redraw when something changed, so a button press is not lost when a field loses focus
+        if ($("#ck-sum").dataset.h !== html) { $("#ck-sum").innerHTML = html; $("#ck-sum").dataset.h = html; }
       };
       const wire = (B) => { fill(B); };
       box.addEventListener("change", (e) => { const B = e.target.closest(".ckf"); if (!B) return;
@@ -1062,6 +1105,9 @@ function cookDlg() {
         if (e.target.closest(".rm")) { e.target.closest(".ln").remove(); calc(); }
         else if (e.target.closest(".ck-ai")) { B.querySelector(".ings").insertAdjacentHTML("beforeend", cookLine()); cookRefresh(B); B.querySelector(".ings .ln:last-child select").focus(); }
         else if (e.target.closest(".ck-rm")) { B.remove(); calc(); } });
+      $("#ck-sum").onclick = (e) => { const b = e.target.closest("[data-ck]"); if (!b) return; const B = $$(".ckf", box)[+b.dataset.k]; if (!B) return;
+        if (b.dataset.ck === "r") { B.remove(); calc(); toast("Food removed from this cooking record"); }
+        else { B.scrollIntoView({ behavior: "smooth", block: "start" }); B.querySelector("[name=c]").focus({ preventScroll: true }); } };
       $("#ck-af").onclick = () => { const used = new Set($$(".ckf [name=m]", box).map((s) => s.value)), next = C.find((m) => !used.has(m.id)) || C[0];
         box.insertAdjacentHTML("beforeend", foodBlock(next.id)); const B = box.lastElementChild; wire(B); calc(); B.querySelector("[name=m]").focus(); B.scrollIntoView({ block: "nearest" }); };
       wire(box.firstElementChild); calc();
@@ -1446,14 +1492,28 @@ const payOutText = (x) => (x.pay ? ["transfer", "pos", "cash"].filter((k) => x.p
 SHELL.purchases = () => {
   $("#p-purchases").innerHTML = `<div class="ph"><p class="mute" id="pu-s"></p><span class="sp"></span><button class="btn" id="pu-n">+ New purchase</button></div>
     <div class="card" id="pu-pc"><h2>Paid for, not yet delivered</h2><p class="mute" style="margin:-.5rem 0 1rem">The supplier owes these goods. They are not in Inventory until they arrive. Also listed under Debts → Owed to us.</p><div class="tw" id="pu-p"></div></div>
-    <div class="card"><h2>Purchases</h2><div class="tw" id="pu-l"></div></div>`;
+    <div class="card"><h2>Purchase history</h2>
+      <div class="chips" id="pu-r" role="group" aria-label="Period">${[["today", "Today"], ["yday", "Yesterday"], ["week", "This week"], ["7", "Last 7 days"], ["month", "This month"], ["lmonth", "Last month"], ["custom", "Choose dates…"]].map(([k, n]) => `<button type="button" data-r="${k}">${n}</button>`).join("")}</div>
+      <div class="ph" style="margin-bottom:1rem"><input type="search" id="pu-q" placeholder="Search supplier or item, e.g. Mama Nkechi, rice" style="max-width:380px" aria-label="Search purchases"></div>
+      <div class="kpis" id="pu-k"></div><div id="pu-bs"></div><div class="tw" id="pu-l"></div></div>`;
   $("#pu-n").onclick = purDlg;
+  $("#pu-q").oninput = RENDER.purchases;
+  $("#pu-r").onclick = (e) => { const b = e.target.closest("[data-r]"); if (!b) return; const sel = $("#r-sel"); sel.value = b.dataset.r; sel.dispatchEvent(new Event("change")); if (b.dataset.r === "custom") sel.scrollIntoView({ block: "nearest" }); RENDER.purchases(); };
   $("#pu-p").onclick = (e) => { const b = e.target.closest("[data-id]"); if (b) goodsDlg(S.debts.find((x) => x.id === b.dataset.id)); };
 };
 const purItems = (p) => (p.items || []).map((i) => `${r2(i.qty)} ${pl(i.unit, i.qty)} ${i.name} @ ${money(i.cost)}${i.to && i.to !== "store" ? " → " + LOCN[i.to].toLowerCase() : ""}`).join(", ");
 const goodsDebts = () => S.debts.filter((d) => d.status === "open" && d.type === "in" && (d.items || []).some((i) => i.qty > 0));
 RENDER.purchases = () => {
+  const q = ($("#pu-q")?.value || "").trim().toLowerCase();
+  const P = S.pur.filter((p) => !q || [p.supplier, p.phone, purItems(p)].join(" ").toLowerCase().includes(q));
+  $$("#pu-r button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.r === (S.rkey || "today")));
   $("#pu-s").textContent = `${range().txt} · ${S.pur.length} purchase${S.pur.length === 1 ? "" : "s"} · ${money(sum(S.pur, (p) => p.total))}`;
+  const owedOf = (p) => sum(S.debts.filter((d) => d.refId === p.id && d.type === "out" && d.status === "open"), (d) => d.balance);
+  const tot = sum(P, (p) => p.total), paid = sum(P, (p) => p.paid || 0), owed = sum(P, owedOf);
+  $("#pu-k").innerHTML = kpi("Purchases", P.length, range().label + (q ? ` · matching "${esc(q)}"` : "")) + kpi("Total bought", money(tot), "") + kpi("Paid at the time", money(paid), "") + kpi("Still owed to suppliers", money(owed), owed ? "See Debts → We owe" : "Nothing owed");
+  const bySup = {}; P.forEach((p) => { const k = (p.supplier || "No name").trim(); bySup[k] ||= { n: 0, t: 0, phone: p.phone }; bySup[k].n++; bySup[k].t += p.total || 0; });
+  const SB = Object.entries(bySup).sort((a, b) => b[1].t - a[1].t);
+  $("#pu-bs").innerHTML = SB.length > 1 ? `<details style="margin-bottom:1rem"><summary style="cursor:pointer;font-weight:600">Totals by supplier (${SB.length})</summary>${tbl(["Supplier", "Phone", "#Purchases", "#Total"], SB.map(([k, v]) => [esc(k), esc(v.phone || ""), v.n, money(v.t)]))}</details>` : "";
   const G = goodsDebts(); $("#pu-pc").hidden = !G.length;
   $("#pu-p").innerHTML = G.length ? `<table><thead><tr><th>Paid on</th><th>Supplier</th><th>Still to come</th><th class="n">Value owed</th><th>Waiting</th><th></th></tr></thead><tbody>
     ${G.map((d) => { const n = Math.floor((Date.now() - d.at) / 864e5); return `<tr><td>${fShort(d.at)}</td><td><b>${esc(d.party)}</b>${d.phone ? `<br><small>${esc(d.phone)}</small>` : ""}</td><td>${esc(purItems(d))}</td><td class="n">${money(d.balance)}</td>
@@ -1461,9 +1521,9 @@ RENDER.purchases = () => {
   const st = (p) => { const d = S.debts.find((x) => x.refId === p.id && x.type === "in"), o = S.debts.find((x) => x.refId === p.id && x.type === "out");
     return [d ? (d.status === "open" ? `<span class="b warn">Supplier owes ${money(d.balance)}</span>` : '<span class="b ok">Delivered</span>') : '<span class="b ok">Received</span>',
       o ? (o.status === "open" ? `<span class="b bad">We owe ${money(o.balance)}</span>` : '<span class="b ok">Paid off</span>') : ""].filter(Boolean).join("<br>"); };
-  $("#pu-l").innerHTML = S.pur.length ? `<table><thead><tr><th>Time</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th>Paid now</th><th>Status</th><th>Recorded by</th></tr></thead><tbody>
-    ${S.pur.map((p, j) => `<tr${p.trip && S.pur[j - 1]?.trip === p.trip ? ' class="same"' : ""}><td>${p.trip && S.pur[j - 1]?.trip === p.trip ? '<small class="mute">Same trip</small>' : fShort(p.at)}</td><td><b>${esc(p.supplier || "")}</b>${p.phone ? `<br><a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ""}</td><td>${esc(purItems(p))}${p.note ? `<br><small>${esc(p.note)}</small>` : ""}</td>
-    <td class="n">${money(p.total)}</td><td>${payOutText(p) || "Nothing"}</td><td>${st(p)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty("No purchases recorded in this period.");
+  $("#pu-l").innerHTML = P.length ? `<table><thead><tr><th>Time</th><th>Supplier</th><th>Items</th><th class="n">Total</th><th>Paid now</th><th>Status</th><th>Recorded by</th></tr></thead><tbody>
+    ${P.map((p, j) => `<tr${p.trip && P[j - 1]?.trip === p.trip ? ' class="same"' : ""}><td>${p.trip && P[j - 1]?.trip === p.trip ? '<small class="mute">Same trip</small>' : fShort(p.at)}</td><td><b>${esc(p.supplier || "")}</b>${p.phone ? `<br><a href="tel:${esc(p.phone)}">${esc(p.phone)}</a>` : ""}</td><td>${esc(purItems(p))}${p.note ? `<br><small>${esc(p.note)}</small>` : ""}</td>
+    <td class="n">${money(p.total)}</td><td>${payOutText(p) || "Nothing"}</td><td>${st(p)}</td><td>${esc(p.byName)}</td></tr>`).join("")}</tbody></table>` : empty(q ? "No purchases match your search in this period." : "No purchases recorded in this period. Choose another period above.");
 };
 const itemOpts = (sel = "") => '<option value="">Choose item</option><option value="__new">+ Add a new item…</option>' + S.inv.filter((i) => i.active !== false).map((i) => opt(i.id, i.name, i.id === sel)).join("");
 const purLine = () => `<div class="ln ln6"><label>Item<select name="pi">${itemOpts()}</select></label>

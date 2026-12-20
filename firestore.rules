@@ -65,7 +65,15 @@ service cloud.firestore {
       allow update: if (can('void') && resource.data.status == 'done' && request.resource.data.status == 'void'
                         && only(['status', 'voidReason', 'voidBy', 'voidByName', 'voidAt', 'balance'])
                         && request.resource.data.voidBy == request.auth.uid && request.resource.data.voidAt == request.time
-                        && request.resource.data.voidReason.size() > 2);
+                        && request.resource.data.voidReason.size() > 2)
+      // Fix pay: change only how it was paid, same total; owner any time, others not on their own sale and only while that till is open.
+                    || (can('payfix') && resource.data.status == 'done' && request.resource.data.status == 'done'
+                        && only(['method', 'pay', 'ref', 'tendered', 'change', 'fixes'])
+                        && request.resource.data.pay.cash >= 0 && request.resource.data.pay.pos >= 0 && request.resource.data.pay.transfer >= 0
+                        && request.resource.data.pay.cash + request.resource.data.pay.pos + request.resource.data.pay.transfer == resource.data.total
+                        && request.resource.data.fixes.size() == resource.data.get('fixes', []).size() + 1
+                        && (isOwner() || (resource.data.by != request.auth.uid && resource.data.get('tillId', '') != ''
+                            && get(/databases/$(database)/documents/tills/$(resource.data.tillId)).data.status == 'open')));
       allow delete: if false;
     }
 
