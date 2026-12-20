@@ -126,7 +126,7 @@ const LOCN = Object.fromEntries(LOCS);
 const PLAB = { cash: "Cash", pos: "POS", transfer: "Transfer" };
 const CAT_ORDER = ["Rice", "Pasta", "Swallow & soups", "Proteins", "Sides & small chops", "Drinks"];
 const INV_CATS = ["Food stuff", "Protein", "Vegetables", "Oil", "Spices & seasoning", "Drinks", "Packaging", "Gas & others"];
-const UNITS = ["bag", "half bag", "paint", "derica", "mudu", "cup", "tin", "kg", "g", "litre", "jerrycan (25L)", "gallon", "bottle", "can", "crate", "carton", "pack", "sachet", "cube", "piece", "fish", "tuber", "bunch", "finger", "basket", "bundle", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
+const UNITS = ["bag", "half bag", "paint", "derica", "mudu", "cup", "tablespoon", "teaspoon", "tin", "kg", "g", "litre", "jerrycan (25L)", "gallon", "bottle", "can", "crate", "carton", "pack", "sachet", "cube", "piece", "fish", "tuber", "bunch", "finger", "basket", "bundle", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
 const SELL_UNITS = ["plate", "piece", "portion", "wrap", "bowl", "cup", "bottle", "can", "pack", "fish", "platter", "glass"];
 const CONTAINERS = ["cooler", "pot", "tray", "bucket", "basin", "flask"];
 const EXP_CATS = ["Cooking gas", "Diesel / fuel", "Electricity", "Salaries & wages", "Rent", "Repairs & maintenance", "Transport & logistics", "Cleaning & toiletries", "Levies & taxes", "Bank & POS charges", "Other"];
@@ -213,6 +213,9 @@ function refilter() {
 }
 const menuItem = (id) => S.menu.find((m) => m.id === id);
 const per = (i) => (+i?.per > 0 ? +i.per : 1);
+// Known kitchen conversions, used to suggest the new number when an item's small unit changes
+const CONV = { "cup>tablespoon": 16, "cup>teaspoon": 48, "tablespoon>teaspoon": 3, "kg>g": 1000, "litre>cup": 4, "litre>tablespoon": 67 };
+const convRate = (a, b) => a === b ? 1 : CONV[a + ">" + b] || (CONV[b + ">" + a] ? 1 / CONV[b + ">" + a] : 0);
 const costUse = (i) => (i ? (+i.cost || 0) / per(i) : 0);
 const useUnit = (i) => (i?.useUnit || i?.unit || "");
 const pl = (u, q) => (q === 1 || !u || /^(kg|g|cl|ml|fish)\b/i.test(u)) ? u : u.replace(/^[a-z]+/i, (w) => /(s|sh|ch|x)$/i.test(w) ? w + "es" : w + "s");
@@ -1211,6 +1214,8 @@ const unitSel = (name, val, none) => { const known = UNITS.includes(val) || !val
   return `<select name="${name}">${none ? opt("", none, !val) : ""}${UNITS.map((u) => opt(u, u, u === val)).join("")}${!known ? opt(val, val, true) : ""}${opt("__other", "Other (type it)…")}</select><input name="${name}_o" maxlength="20" placeholder="Type the unit" hidden style="margin-top:.4rem">`; };
 const unitVal = (f, name) => f[name].value === "__other" ? f[name + "_o"].value.trim() : f[name].value;
 const unitOther = (f, names) => names.forEach((n) => { const o = f[n + "_o"]; o.hidden = f[n].value !== "__other"; if (!o.hidden) o.focus(); });
+// Menu recipes that use this item (matched by name, so it works for every branch's copy)
+const recipesUsing = (i) => S.menuRaw.flatMap((m) => (m.recipe || []).filter((r) => (S.invAll.find((x) => x.id === r.inv)?.name || "").toLowerCase() === i.name.toLowerCase()).map((r) => [m, r]));
 function invDlg(i) {
   const n = !i; if (n && !needBr()) return; i = i || { cat: "Food stuff", unit: "bag", useUnit: "", per: 1, cost: 0 };
   const hasSmall = per(i) > 1 && i.useUnit && i.useUnit !== i.unit, lowSmall = hasSmall && lowAt(i) % per(i) !== 0;
@@ -1221,7 +1226,8 @@ function invDlg(i) {
       <div class="grid2"><label>Usually bought in${unitSel("u", i.unit)}</label>
       <label>Smaller unit used in the kitchen or bar ${unitSel("uu", hasSmall ? i.useUnit : "", "None (same as bought)")}</label></div>
       <label id="pl">How many <span class="uu"></span> in 1 <span class="ub"></span>?<input name="p" type="number" min="1" step="any" value="${r2(per(i))}"></label>
-      <p class="hint">Example: 1 bag of beans = 12 paints; 1 crate of Heineken = 12 bottles. Purchases and counts can then use either unit, and the system converts.</p>
+      <p class="hint">Example: 1 bag of beans = 12 paints; 1 crate of Heineken = 12 bottles; 1 bag of salt = 1,600 tablespoons (1 cup is about 16 tablespoons, 1 tablespoon is 3 teaspoons). Purchases and counts can then use either unit, and the system converts.</p>
+      ${n ? "" : '<div id="cv" class="note" hidden aria-live="polite"></div>'}
       <div class="grid2"><label>Alert me when stock falls to<input name="r" type="number" min="0" step="any" value="${lowAt(i) ? r2(lowSmall ? lowAt(i) : lowAt(i) / per(i)) : ""}" placeholder="e.g. 4"></label>
         <label>Alert unit<select name="ru"></select></label></div>
       <label>Cost per <span class="ub"></span> (₦)<input name="k" type="number" min="0" step="1" value="${Math.round(i.cost || 0) || ""}"></label>
@@ -1238,8 +1244,20 @@ function invDlg(i) {
         $("#pl").hidden = !two;
         const cur = f.ru.value || (lowSmall ? "small" : "big");
         f.ru.innerHTML = opt("big", pl(u, 2), cur === "big") + (two ? opt("small", pl(uu, 2), cur === "small") : "");
+        if (!n) {   // changing the kitchen measure of an existing item: suggest the number, then show what gets converted
+          const ou = hasSmall ? i.useUnit : i.unit, nu = two ? uu : u;
+          if (e && e.target.name === "uu" && two && ou !== nu && convRate(ou, nu)) f.p.value = r2(per(i) * convRate(ou, nu));
+          const fac = (two ? num(f.p.value) : 1) / per(i), cv = $("#cv"); cv.hidden = !(fac > 0 && Math.abs(fac - 1) > 1e-9) && ou === nu;
+          if (!cv.hidden) {
+            const used = recipesUsing(i), tot = +i.qty || 0;
+            cv.innerHTML = `<b>The kitchen measure is changing from ${esc(pl(ou, 2))} to ${esc(pl(nu, 2))}.</b> Stock is converted so nothing is lost: ${esc(r2(tot) + " " + pl(ou, tot))} becomes <b>${esc(r2(tot * fac) + " " + pl(nu, tot * fac))}</b>${S.invAll.filter((x) => x.id !== i.id && x.name.toLowerCase() === i.name.toLowerCase()).length ? " (every branch's stock of this item is converted too)" : ""}.
+              ${used.length ? `<div style="margin-top:.75rem"><b>Recipes that use ${esc(i.name)}</b> — amount for one container, in ${esc(pl(nu, 2))}. Already converted; change any to what the kitchen really uses.</div>
+              <div class="lines" style="margin-top:.5rem">${used.map(([m, r], k) => `<label class="grid2" style="align-items:center">${esc(m.name)} <span class="hint">(per ${esc(m.container || "cooler")})</span><input name="rq${k}" type="number" min="0" step="any" value="${r2(r.qty * fac)}" data-old="${r.qty}"></label>`).join("")}</div>` : ""}`;
+          }
+        }
       };
-      f.onchange = (e) => { if (e?.target?.name === "ps" && e.target.checked && f.hm.value === "store") f.hm.value = "freezer"; up(e); }; f.oninput = (e) => { if (e.target.name.endsWith("_o")) up(); }; up();
+      f.onchange = (e) => { if (e?.target?.name?.startsWith("rq")) return; if (e?.target?.name === "ps" && e.target.checked && f.hm.value === "store") f.hm.value = "freezer"; up(e); };
+      f.oninput = (e) => { if (e.target.name.endsWith("_o") || e.target.name === "p") up(); }; up();
     },
     onSubmit: async (f) => {
       const name = f.n.value.trim(), u = unitVal(f, "u"); let uu = unitVal(f, "uu"), p = num(f.p.value);
@@ -1251,7 +1269,22 @@ function invDlg(i) {
       const bt = writeBatch(db);
       if (n) { const q = r2(num(f.q.value) * p), cold = Object.fromEntries(OFFSTORE.map((k) => [k, f.ql.value === k ? q : 0]));
         bt.set(doc(col("inventory")), { ...d, qty: q, cold, active: true, branch: curB() || "main" }); lg(bt, "Added inventory item", `${name} · opening ${num(f.q.value)} ${u} in ${LOCN[f.ql.value]}`); }
-      else { bt.update(doc(db, "inventory", i.id), { ...d, active: !f.h.checked }); lg(bt, "Edited inventory item", name); }
+      else {
+        const ou = hasSmall ? i.useUnit : i.unit, fac = p / per(i);
+        if (Math.abs(fac - 1) > 1e-9 || ou !== uu) {
+          // Measure changed: convert stock in every branch, and the recipes that use this item, in one go
+          if (!can("prices")) fail("Changing how this item is measured also changes recipes. Ask someone who can change menu prices to do it.");
+          if (!(fac > 0)) fail("Enter how many " + pl(uu, 2) + " are in one " + u + ".");
+          S.invAll.filter((x) => x.name.toLowerCase() === i.name.toLowerCase()).forEach((x) => {
+            const own = x.id === i.id, up2 = { unit: u, useUnit: uu, per: p, qty: r2((+x.qty || 0) * fac) };
+            OFFSTORE.forEach((k) => { if (+x.cold?.[k]) up2["cold." + k] = r2(+x.cold[k] * fac); });
+            if (own) Object.assign(up2, d, { active: !f.h.checked }); else { up2.low = r2((+x.low || 0) * fac); up2.reorder = d.reorder; }
+            bt.update(doc(db, "inventory", x.id), up2); });
+          recipesUsing(i).forEach(([m, r], k) => { const v = num(f["rq" + k]?.value ?? r.qty * fac);
+            bt.update(doc(db, "menu", m.id), { recipe: (m.recipe || []).map((x) => x === r ? { ...x, qty: r2(v) } : x) }); });
+          lg(bt, "Changed how an item is measured", `${name}: ${pl(ou, 2)} → ${pl(uu, 2)} (1 ${u} = ${r2(p)} ${pl(uu, p)}); stock and ${recipesUsing(i).length} recipe(s) converted`);
+        } else { bt.update(doc(db, "inventory", i.id), { ...d, active: !f.h.checked }); lg(bt, "Edited inventory item", name); }
+      }
       await commit(bt); toast("Saved");
     }
   });
@@ -2186,7 +2219,7 @@ async function seed() {
     ["vegoil", "Vegetable oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["palmoil", "Palm oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["gnoil", "Groundnut oil", "Oil", "jerrycan (25L)", "litre", 25, 1], ["drypep", "Dry pepper (ground)", "Spices & seasoning", "paint", "cup", 16, 1],
     ["tomato", "Fresh tomatoes", "Vegetables", "basket", "paint", 4, 1], ["pepper", "Fresh pepper", "Vegetables", "basket", "paint", 4, 1], ["onion", "Onions", "Vegetables", "bag", "paint", 12, 1],
     ["okra", "Okra", "Vegetables", "basket", "paint", 4, 1], ["ugwu", "Ugwu (pumpkin leaf)", "Vegetables", "bundle", "bundle", 1, 5], ["plantain", "Plantain", "Vegetables", "bunch", "finger", 15, 2],
-    ["tpaste", "Tomato paste", "Spices & seasoning", "carton", "sachet", 50, 1], ["salt", "Salt", "Spices & seasoning", "bag", "cup", 100, 1], ["maggi", "Maggi / seasoning cubes", "Spices & seasoning", "pack", "cube", 100, 2],
+    ["tpaste", "Tomato paste", "Spices & seasoning", "carton", "sachet", 50, 1], ["salt", "Salt", "Spices & seasoning", "bag", "tablespoon", 1600, 1], ["maggi", "Maggi / seasoning cubes", "Spices & seasoning", "pack", "cube", 100, 2],
     ["curry", "Curry", "Spices & seasoning", "carton", "sachet", 50, 1], ["thyme", "Thyme", "Spices & seasoning", "carton", "sachet", 50, 1], ["crayfish", "Crayfish", "Spices & seasoning", "paint", "cup", 16, 1],
     ["chicken", "Chicken", "Protein", "carton", "piece", 40, 1], ["turkey", "Turkey", "Protein", "carton", "piece", 30, 1], ["beef", "Beef", "Protein", "kg", "kg", 1, 5],
     ["goat", "Goat meat", "Protein", "kg", "kg", 1, 5], ["fish", "Croaker fish", "Protein", "carton", "fish", 20, 1], ["catfish", "Catfish", "Protein", "kg", "kg", 1, 3],
@@ -2200,9 +2233,9 @@ async function seed() {
   const R = (o) => Object.entries(o).map(([k, q]) => ({ inv: ids[k], qty: q }));
   // name, category, price, sold per, kind, container, per container, recipe (per container) or store item
   const M = [
-    ["Jollof rice", "Rice", 3000, "plate", "cooked", "cooler", 50, { rice: 2, vegoil: 1.5, tpaste: 4, tomato: 0.5, pepper: 0.3, onion: 0.3, maggi: 10, curry: 1, thyme: 1, salt: 1 }],
-    ["Fried rice", "Rice", 3200, "plate", "cooked", "cooler", 50, { rice: 2, vegoil: 1, onion: 0.2, maggi: 10, curry: 2, thyme: 1, salt: 1 }],
-    ["Basmati jollof rice", "Rice", 4500, "plate", "cooked", "cooler", 40, { basmati: 2, vegoil: 1.5, tpaste: 4, tomato: 0.5, pepper: 0.3, onion: 0.3, maggi: 10, salt: 1 }],
+    ["Jollof rice", "Rice", 3000, "plate", "cooked", "cooler", 50, { rice: 2, vegoil: 1.5, tpaste: 4, tomato: 0.5, pepper: 0.3, onion: 0.3, maggi: 10, curry: 1, thyme: 1, salt: 3 }],
+    ["Fried rice", "Rice", 3200, "plate", "cooked", "cooler", 50, { rice: 2, vegoil: 1, onion: 0.2, maggi: 10, curry: 2, thyme: 1, salt: 3 }],
+    ["Basmati jollof rice", "Rice", 4500, "plate", "cooked", "cooler", 40, { basmati: 2, vegoil: 1.5, tpaste: 4, tomato: 0.5, pepper: 0.3, onion: 0.3, maggi: 10, salt: 3 }],
     ["White rice and stew", "Rice", 2500, "plate", "cooked", "cooler", 50, { rice: 2, tomato: 0.5, pepper: 0.3, vegoil: 1, onion: 0.2, maggi: 6 }],
     ["Ofada rice and ayamase", "Rice", 4500, "plate", "cooked", "cooler", 40, { ofada: 2, palmoil: 1.5, pepper: 0.5, onion: 0.2 }],
     ["Coconut rice", "Rice", 3500, "plate", "cooked", "cooler", 45, { rice: 2, vegoil: 1, maggi: 8 }],
