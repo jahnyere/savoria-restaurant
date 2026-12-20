@@ -127,7 +127,7 @@ const LOCN = Object.fromEntries(LOCS);
 const PLAB = { cash: "Cash", pos: "POS", transfer: "Transfer" };
 const CAT_ORDER = ["Rice", "Pasta", "Swallow & soups", "Proteins", "Sides & small chops", "Drinks"];
 const INV_CATS = ["Food stuff", "Protein", "Vegetables", "Oil", "Spices & seasoning", "Drinks", "Packaging", "Gas & others"];
-const UNITS = ["bag", "half bag", "paint", "derica", "mudu", "cup", "tablespoon", "teaspoon", "tin", "kg", "g", "litre", "jerrycan (25L)", "gallon", "bottle", "can", "crate", "carton", "pack", "sachet", "cube", "piece", "fish", "tuber", "bunch", "finger", "basket", "bundle", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
+const UNITS = ["bag", "half bag", "paint", "derica", "mudu", "cup", "tablespoon", "teaspoon", "tin", "kg", "g", "litre", "jerrycan (25L)", "gallon", "bottle", "can", "crate", "carton", "pack", "sachet", "cube", "piece", "fish", "tuber", "bunch", "finger", "basket", "bundle", "nylon", "heap", "head", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
 const SELL_UNITS = ["plate", "piece", "portion", "wrap", "bowl", "cup", "bottle", "can", "pack", "fish", "platter", "glass"];
 const CONTAINERS = ["cooler", "pot", "tray", "bucket", "basin", "flask"];
 const EXP_CATS = ["Cooking gas", "Diesel / fuel", "Electricity", "Salaries & wages", "Rent", "Repairs & maintenance", "Transport & logistics", "Cleaning & toiletries", "Levies & taxes", "Bank & POS charges", "Other"];
@@ -231,18 +231,36 @@ function fq(i, q) {
 const lowAt = (i) => (i.low != null ? +i.low : (+i.reorder || 0) * per(i));   // alert level, in kitchen units
 // Items never bought yet (no stock, no cost) are not alerted as "finished".
 // Sensible "almost finished" levels, in the kitchen unit (e.g. curry: alert when 10 sachets are left, not when you hold 1 carton)
-const ALERT_DEF = { "rice (long grain)": 6, "basmati rice": 3, "ofada rice": 4, "spaghetti": 5, "beans": 4, "garri": 4, "semovita": 3, "pounded yam flour": 3, "flour": 4,
-  "egusi": 4, "ogbono": 4, "vegetable oil": 5, "palm oil": 5, "groundnut oil": 5, "fresh tomatoes": 1, "fresh pepper": 1, "onions": 3, "okra": 1, "ugwu (pumpkin leaf)": 3, "plantain": 10,
-  "tomato paste": 10, "salt": 200, "maggi / seasoning cubes": 30, "curry": 10, "thyme": 10, "crayfish": 4, "chicken": 10, "turkey": 8, "beef": 3, "goat meat": 3, "croaker fish": 5, "catfish": 2,
-  "cooking gas": 3, "takeaway packs": 30, "table water (75cl)": 6, "coca-cola (50cl)": 6, "fanta (50cl)": 6, "sprite (50cl)": 6, "maltina": 6, "chivita juice (1l)": 3,
-  "hollandia yoghurt": 4, "heineken": 6, "guinness stout": 6, "dry pepper (ground)": 3, "sugar": 10, "eggs": 10, "milk (powdered)": 10 };
+// A number works in any unit; {unit: n} gives the level for the unit the kitchen uses (e.g. garlic in g or kg).
+const ALERT_DEF = {
+  // food stuff
+  "rice (long grain)": 6, "basmati rice": 3, "ofada rice": 4, "spaghetti": 5, "beans": 4, "garri": 4, "semovita": 3, "pounded yam flour": 3, "flour": 4, "egusi": 4, "ogbono": 4,
+  "sugar": { cup: 10, kg: 2 }, "butter / margarine": 2, "milk (powdered)": 10, "baking powder": 1, "yam": 5, "coconut": 3, "palm kernel (for banga)": 4, "pumpkin seeds (ugbo)": 4,
+  // oil, gas
+  "vegetable oil": 5, "palm oil": 5, "groundnut oil": 5, "cooking gas": 3, "charcoal": 1,
+  // vegetables (fresh): paint-measured ones alert at about 1 paint; leaves at 2 nylons or bundles
+  "fresh tomatoes": 1, "fresh pepper": 1, "scotch bonnet (ata rodo)": 1, "tatashe (red bell pepper)": 1, "onions": 3, "okra": 1, "plantain": 10,
+  "ugwu (pumpkin leaf)": 2, "bitter leaf": 2, "scent leaf (nchanwu)": 2, "oha leaves": 2, "uziza leaves": 2, "waterleaf": 2, "spinach (efo tete)": 2, "utazi leaves": 1, "spring onions": 2,
+  "green bell pepper": 5, "cabbage": 2, "lettuce": 2, "cucumber": 4, "carrots": { kg: 1, piece: 10 }, "green peas": { kg: 1, pack: 2 }, "irish potatoes": { kg: 2, paint: 1 }, "sweet corn": 3,
+  "garlic": { g: 200, kg: 0.2, bulb: 5 }, "ginger": { g: 200, kg: 0.2 },
+  // spices & seasoning
+  "tomato paste": 10, "salt": { tablespoon: 200, teaspoon: 600, cup: 12 }, "maggi / seasoning cubes": 30, "curry": 10, "thyme": 10, "crayfish": 4, "dry pepper (ground)": 3, "locust beans (iru)": 3,
+  // protein
+  "chicken": 10, "turkey": 8, "beef": 3, "goat meat": 3, "croaker fish": 5, "catfish": 2, "eggs": 10, "stockfish": 3, "ponmo (cow skin)": 5, "dry fish": 3,
+  // drinks, packaging
+  "table water (75cl)": 6, "coca-cola (50cl)": 6, "fanta (50cl)": 6, "sprite (50cl)": 6, "maltina": 6, "chivita juice (1l)": 3, "hollandia yoghurt": 4, "heineken": 6, "guinness stout": 6,
+  "takeaway packs": 30, "nylon bags": 50, "toothpicks and serviettes": 3 };
 // Suggested alert level for any item: from the list above, else about a fifth of one bought unit (at least 1 kitchen unit)
 const suggestLow = (i) => { let d = ALERT_DEF[(i.name || "").toLowerCase()];
-  if (d != null && /salt/i.test(i.name)) d = /teaspoon/.test(i.useUnit) ? 600 : /cup/.test(i.useUnit) ? 12 : /tablespoon/.test(i.useUnit) ? 200 : null;   // salt list value is in tablespoons
+  if (d != null && typeof d === "object") d = d[i.useUnit || i.unit] ?? null;
   if (d != null && per(i) > 1 && d >= per(i)) d = null;   // never suggest a full bought unit
-  return d != null ? d : per(i) > 1 ? Math.max(1, Math.round(per(i) / 5)) : lowAt(i) || 1; };
+  if (d != null) return d;
+  // anything else: about a fifth of one bought unit; for things counted one by one (kg, piece, bundle, nylon…) 2 of them
+  return per(i) > 1 ? Math.max(1, Math.round(per(i) / 5)) : lowAt(i) || 2; };
 // An alert level of one whole bought unit or more (for items with a smaller kitchen unit) fires as soon as you have just bought one: usually too high
 const alertTooHigh = (i) => per(i) > 1 && lowAt(i) >= per(i);
+const noAlert = (i) => !(lowAt(i) > 0);
+const alertNeedsLook = (i) => alertTooHigh(i) || noAlert(i);
 const isLow = (i) => i.active !== false && (+i.qty || 0) <= lowAt(i) && (lowAt(i) > 0 || +i.cost > 0) && !((+i.qty || 0) <= 0 && !(+i.cost > 0));
 // Quantity in each place. qty is the total; kitchen, fridge and freezer are kept in cold.*; the store holds the rest.
 const locQ = (i, l) => l === "store" ? r2((+i?.qty || 0) - OFFSTORE.reduce((t, k) => t + Math.max(0, +i?.cold?.[k] || 0), 0)) : Math.max(0, +i?.cold?.[l] || 0);
@@ -579,7 +597,7 @@ function lowBar(low) {
   b.hidden = !low.length || !seesStock() || S.lowHide;
   if (b.hidden) return;
   b.innerHTML = `<span><b>Low stock:</b> ${low.slice(0, 4).map((i) => esc(lowText(i))).join(" · ")}${low.length > 4 ? ` and ${low.length - 4} more` : ""}. Restock to avoid running out.</span>
-    ${can("inventory") && low.some(alertTooHigh) ? '<button class="btn sm" type="button" id="lowa">Check alert levels</button>' : ""}<button class="btn sm" type="button" id="lowv">See low items</button>${can("purchases") ? '<button class="btn sm" type="button" id="lowr">Restock</button>' : ""}<button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
+    ${can("inventory") && (low.some(alertTooHigh) || S.inv.some((i) => i.active !== false && noAlert(i) && +i.cost > 0)) ? '<button class="btn sm" type="button" id="lowa">Check alert levels</button>' : ""}<button class="btn sm" type="button" id="lowv">See low items</button>${can("purchases") ? '<button class="btn sm" type="button" id="lowr">Restock</button>' : ""}<button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
   $("#lowx").onclick = () => { S.lowHide = true; b.hidden = true; };
   $("#lowv").onclick = showLow; if ($("#lowa")) $("#lowa").onclick = alertDlg; if ($("#lowr")) $("#lowr").onclick = restockDlg;
 }
@@ -1248,6 +1266,7 @@ RENDER.inventory = () => {
   const L = S.inv.filter((i) => (f === "hidden" ? i.active === false : i.active !== false) && (!q || i.name.toLowerCase().includes(q))
     && (!f || f === "hidden" || i.cat === f)
     && (!ch || (place ? locQ(i, place) > 0 : ch === "low" ? isLow(i) : ch === "chk" ? perishIssues(i).length > 0 : (+i.qty || 0) <= 0)));
+  if ($("#i-al")) { const n = S.inv.filter((i) => i.active !== false && alertNeedsLook(i)).length; $("#i-al").textContent = n ? `Alert levels (${n} to check)` : "Alert levels"; }
   if ($("#i-rs")) { const n = lowList().length; $("#i-rs").hidden = !n; $("#i-rs").textContent = `Restock low items (${n})`; }
   const PI = S.inv.flatMap((i) => perishIssues(i).map(([l, m]) => [i, l, m]));
   $("#i-pc").hidden = !PI.length; const cb = $('#i-ch [data-c="chk"]'); cb.textContent = "Perishables to check" + (PI.length ? ` (${PI.length})` : "");
@@ -1587,17 +1606,17 @@ const lastSupplier = (i) => { const P = [...(S.raw.pur || [])].sort((a, b) => b.
 // Review and set every item's alert level in one place
 function alertDlg() {
   if (!can("inventory")) return;
-  const L = S.inv.filter((i) => i.active !== false).sort((a, b) => alertTooHigh(b) - alertTooHigh(a) || a.name.localeCompare(b.name)), bad = L.filter(alertTooHigh).length;
+  const L = S.inv.filter((i) => i.active !== false).sort((a, b) => alertNeedsLook(b) - alertNeedsLook(a) || a.name.localeCompare(b.name)), bad = L.filter(alertTooHigh).length, none = L.filter(noAlert).length;
   modal({
     title: "Alert levels", submit: "Save alert levels", wide: true,
     body: `<p class="hint" style="margin:0">The alert (voice and red bar) comes on when an item gets down to its alert level. Set it to what is <b>almost finished</b>, not to a full bag or carton. Example: curry comes 50 sachets to a carton; alert at 10 sachets, so buying 1 carton does not trigger it.</p>
-      ${bad ? `<div class="note warn"><b>${bad} item${bad > 1 ? "s are" : " is"} set to alert at a full ${bad > 1 ? "bag/carton or more" : "bought unit or more"}</b>, so ${bad > 1 ? "they show" : "it shows"} as low right after buying. A suggested level is filled in for ${bad > 1 ? "them" : "it"} (marked “Changed”). Check and save.</div>` : '<div class="note">All alert levels look reasonable. Change any you like.</div>'}
+      ${bad || none ? `<div class="note warn">${bad ? `<b>${bad} item${bad > 1 ? "s are" : " is"} set to alert at a full bag/carton or more</b>, so ${bad > 1 ? "they show" : "it shows"} as low right after buying. ` : ""}${none ? `<b>${none} item${none > 1 ? "s have" : " has"} no alert</b>, so you would not be told when ${none > 1 ? "they run" : "it runs"} out. ` : ""}A suggested level is filled in (marked “Changed”). Check and save.</div>` : '<div class="note">Every item has a sensible alert level. Change any you like.</div>'}
       <div class="tw"><table><thead><tr><th>Item</th><th>In stock</th><th>Alert now</th><th>Alert when down to</th><th></th></tr></thead><tbody>
-      ${L.map((i, k) => { const nv = alertTooHigh(i) ? suggestLow(i) : lowAt(i); return `<tr data-id="${i.id}"><td><b>${esc(i.name)}</b><br><small class="mute">${per(i) > 1 ? `1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : esc(pl(i.unit, 2))}</small></td>
-        <td>${esc(fq(i, Math.max(0, +i.qty || 0)))}</td><td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="mute">No alert</span>'}${alertTooHigh(i) ? '<br><span class="b warn">Too high</span>' : ""}</td>
+      ${L.map((i, k) => { const nv = alertNeedsLook(i) ? suggestLow(i) : lowAt(i); return `<tr data-id="${i.id}"><td><b>${esc(i.name)}</b><br><small class="mute">${per(i) > 1 ? `1 ${esc(i.unit)} = ${r2(per(i))} ${esc(pl(i.useUnit, per(i)))}` : esc(pl(i.unit, 2))}</small></td>
+        <td>${esc(fq(i, Math.max(0, +i.qty || 0)))}</td><td>${lowAt(i) ? esc(fq(i, lowAt(i))) : '<span class="b warn">No alert</span>'}${alertTooHigh(i) ? '<br><span class="b warn">Too high</span>' : ""}</td>
         <td><div class="row" style="flex-wrap:nowrap;gap:.4rem;align-items:center"><input name="a${k}" type="number" min="0" step="any" value="${r2(nv)}" data-old="${r2(lowAt(i))}" style="max-width:110px" aria-label="Alert level for ${esc(i.name)} in ${esc(pl(i.useUnit || i.unit, 2))}"><span>${esc(pl(i.useUnit || i.unit, 2))}</span></div><small class="mute" data-eq></small></td>
         <td><span class="b info" data-ch${Math.abs(nv - lowAt(i)) > 1e-9 ? "" : " hidden"}>Changed</span></td></tr>`; }).join("")}</tbody></table></div>
-      <p class="hint">0 means no alert for that item.</p>`,
+      <p class="hint">0 means no alert for that item. Vegetables and leaves are counted the way the market sells them: paints for tomatoes and pepper, nylons or bundles for leaves, heads for cabbage and lettuce, pieces for cucumbers and carrots.</p>`,
     onOpen: (f) => {
       const up = () => $$("tbody tr", f).forEach((tr) => { const i = inv(tr.dataset.id), x = tr.querySelector("input"), v = num(x.value);
         tr.querySelector("[data-ch]").hidden = Math.abs(v - +x.dataset.old) < 1e-9; tr.querySelector("[data-eq]").textContent = per(i) > 1 && v ? `= ${r2(v / per(i))} ${pl(i.unit, v / per(i))}` : ""; });
@@ -1743,7 +1762,7 @@ function quickItem(done) {
     if (!name || !u) return (er.textContent = "Enter the item name and the unit it is bought in.");
     if (S.inv.some((x) => x.name.toLowerCase() === name.toLowerCase())) return (er.textContent = "This item already exists. Choose it from the list.");
     if (!uu || uu === u) { uu = u; p = 1; } if (!(p > 0)) return (er.textContent = `Enter how many ${pl(uu, 2)} are in one ${u}.`);
-    const ref = doc(col("inventory")), data = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low: 0, reorder: 0, cost: 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" };
+    const ref = doc(col("inventory")), data = { name, cat: f.c.value, unit: u, useUnit: uu, per: p, low: suggestLow({ name, useUnit: uu, unit: u, per: p }), reorder: 0, cost: 0, qty: 0, cold: { kitchen: 0, fridge: 0, freezer: 0 }, active: true, branch: curB() || "main" }; data.reorder = r2(data.low / p);
     const bt = writeBatch(db); bt.set(ref, data); lg(bt, "Added inventory item", name);
     try { await commit(bt); } catch (x) { return (er.textContent = x.message); }
     const row = { id: ref.id, ...data, at: new Date() };
@@ -1755,13 +1774,16 @@ function quickItem(done) {
 // Common Nigerian kitchen items the owner can add in one go
 const SUGGEST = [
   ["Groundnut oil", "Oil", "jerrycan (25L)", "litre", 25], ["Dry pepper (ground)", "Spices & seasoning", "paint", "cup", 16], ["Scotch bonnet (ata rodo)", "Vegetables", "basket", "paint", 4],
-  ["Tatashe (red bell pepper)", "Vegetables", "basket", "paint", 4], ["Garlic", "Spices & seasoning", "kg", "kg", 1], ["Ginger", "Spices & seasoning", "kg", "kg", 1],
+  ["Tatashe (red bell pepper)", "Vegetables", "basket", "paint", 4], ["Garlic", "Spices & seasoning", "kg", "g", 1000], ["Ginger", "Spices & seasoning", "kg", "g", 1000],
   ["Stockfish", "Protein", "piece", "piece", 1], ["Ponmo (cow skin)", "Protein", "piece", "piece", 1], ["Dry fish", "Protein", "piece", "piece", 1],
-  ["Locust beans (iru)", "Spices & seasoning", "paint", "cup", 16], ["Bitter leaf", "Vegetables", "bundle", "bundle", 1], ["Scent leaf (nchanwu)", "Vegetables", "bundle", "bundle", 1],
-  ["Green peas", "Vegetables", "kg", "kg", 1], ["Carrots", "Vegetables", "kg", "kg", 1], ["Sweet corn", "Vegetables", "tin", "tin", 1], ["Eggs", "Protein", "crate", "piece", 30],
+  ["Locust beans (iru)", "Spices & seasoning", "paint", "cup", 16], ["Bitter leaf", "Vegetables", "nylon", "nylon", 1], ["Scent leaf (nchanwu)", "Vegetables", "nylon", "nylon", 1],
+  ["Green peas", "Vegetables", "kg", "kg", 1], ["Carrots", "Vegetables", "basket", "piece", 60], ["Sweet corn", "Vegetables", "tin", "tin", 1], ["Eggs", "Protein", "crate", "piece", 30],
   ["Sugar", "Food stuff", "bag", "cup", 100], ["Butter / margarine", "Food stuff", "carton", "tin", 12], ["Milk (powdered)", "Food stuff", "carton", "sachet", 50],
   ["Baking powder", "Food stuff", "tin", "tin", 1], ["Yam", "Food stuff", "tuber", "tuber", 1], ["Coconut", "Food stuff", "piece", "piece", 1], ["Palm kernel (for banga)", "Food stuff", "paint", "cup", 16],
-  ["Oha leaves", "Vegetables", "bundle", "bundle", 1], ["Uziza leaves", "Vegetables", "bundle", "bundle", 1], ["Pumpkin seeds (ugbo)", "Food stuff", "paint", "cup", 16],
+  ["Oha leaves", "Vegetables", "nylon", "nylon", 1], ["Uziza leaves", "Vegetables", "nylon", "nylon", 1],
+  ["Waterleaf", "Vegetables", "nylon", "nylon", 1], ["Spinach (efo tete)", "Vegetables", "nylon", "nylon", 1], ["Utazi leaves", "Vegetables", "nylon", "nylon", 1], ["Spring onions", "Vegetables", "bundle", "bundle", 1],
+  ["Green bell pepper", "Vegetables", "basket", "piece", 40], ["Cabbage", "Vegetables", "head", "head", 1], ["Lettuce", "Vegetables", "head", "head", 1], ["Cucumber", "Vegetables", "basket", "piece", 30],
+  ["Irish potatoes", "Vegetables", "bag", "paint", 8], ["Pumpkin seeds (ugbo)", "Food stuff", "paint", "cup", 16],
   ["Cooking gas", "Gas & others", "cylinder (12.5kg)", "kg", 12.5], ["Charcoal", "Gas & others", "bag", "bag", 1], ["Toothpicks and serviettes", "Packaging", "carton", "pack", 24], ["Nylon bags", "Packaging", "pack", "piece", 100]
 ];
 function suggestDlg() {
