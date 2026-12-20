@@ -566,9 +566,9 @@ function lowBar(low) {
   b.hidden = !low.length || !seesStock() || S.lowHide;
   if (b.hidden) return;
   b.innerHTML = `<span><b>Low stock:</b> ${low.slice(0, 4).map((i) => esc(lowText(i))).join(" · ")}${low.length > 4 ? ` and ${low.length - 4} more` : ""}. Restock to avoid running out.</span>
-    <button class="btn sm" type="button" id="lowv">See low items</button><button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
+    <button class="btn sm" type="button" id="lowv">See low items</button>${can("purchases") ? '<button class="btn sm" type="button" id="lowr">Restock</button>' : ""}<button class="x" type="button" id="lowx" aria-label="Hide for now">×</button>`;
   $("#lowx").onclick = () => { S.lowHide = true; b.hidden = true; };
-  $("#lowv").onclick = showLow;
+  $("#lowv").onclick = showLow; if ($("#lowr")) $("#lowr").onclick = restockDlg;
 }
 // Open Inventory filtered to low or finished items; for staff who cannot open Inventory, show the list in a pop-up
 function showLow() {
@@ -1214,7 +1214,7 @@ SHELL.inventory = () => {
   const mv = can("inventory") || can("moves");
   $("#p-inventory").innerHTML = `<div class="ph"><input type="search" id="i-q" placeholder="Search items, e.g. rice, onions, Maggi, Heineken" style="max-width:380px" aria-label="Search inventory">
     <select id="i-f" style="width:auto" aria-label="Filter"><option value="">All categories</option>${INV_CATS.map((c) => opt(c)).join("")}<option value="hidden">Hidden items</option></select>
-    <span class="sp"></span>${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
+    <span class="sp"></span>${can("purchases") ? '<button class="btn ghost" id="i-rs" hidden>Restock low items</button>' : ""}${mv ? '<button class="btn ghost" id="i-mv">Move stock</button>' : ""}${can("inventory") || can("purchases") ? '<button class="btn ghost" id="i-sg">Suggested items</button><button class="btn" id="i-add">+ Add item</button>' : ""}</div>
     <div class="kpis" id="i-k"></div>
     <div class="card warnc" id="i-pc" hidden><h2>Perishables to check</h2><p class="mute" style="margin:-.5rem 0 1rem">Fresh meat and fish must be in the freezer, the fridge (up to ${KEEP_DAYS.fridge} days) or the kitchen (same day only). Anything else needs someone to act, so nothing quietly goes missing or spoils.</p><div class="tw" id="i-pl"></div></div>
     <div class="card"><h2>Stock by place</h2><p class="mute" style="margin:-.5rem 0 1rem">Store is the main store room. Kitchen is stock brought in to be cooked soon. Moving stock between places never changes the total.</p>
@@ -1223,6 +1223,7 @@ SHELL.inventory = () => {
   $("#i-q").oninput = RENDER.inventory; $("#i-f").onchange = RENDER.inventory;
   $("#i-pl").onclick = (e) => { const b = e.target.closest("[data-pa]"); if (!b) return; const i = inv(b.dataset.id), l = b.dataset.l;
     if (b.dataset.pa === "m") moveStockDlg(i, l); else adjDlg(i, { loc: l, q: locQ(i, l), r: "Damaged or spoilt", d: "" }); };
+  if ($("#i-rs")) $("#i-rs").onclick = restockDlg;
   $("#i-ch").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; S.invChip = b.dataset.c; RENDER.inventory(); };
   $("#i-add") && ($("#i-add").onclick = () => invDlg()); $("#i-sg") && ($("#i-sg").onclick = suggestDlg);
   $("#i-mv") && ($("#i-mv").onclick = () => moveStockDlg());
@@ -1234,6 +1235,7 @@ RENDER.inventory = () => {
   const L = S.inv.filter((i) => (f === "hidden" ? i.active === false : i.active !== false) && (!q || i.name.toLowerCase().includes(q))
     && (!f || f === "hidden" || i.cat === f)
     && (!ch || (place ? locQ(i, place) > 0 : ch === "low" ? isLow(i) : ch === "chk" ? perishIssues(i).length > 0 : (+i.qty || 0) <= 0)));
+  if ($("#i-rs")) { const n = lowList().length; $("#i-rs").hidden = !n; $("#i-rs").textContent = `Restock low items (${n})`; }
   const PI = S.inv.flatMap((i) => perishIssues(i).map(([l, m]) => [i, l, m]));
   $("#i-pc").hidden = !PI.length; const cb = $('#i-ch [data-c="chk"]'); cb.textContent = "Perishables to check" + (PI.length ? ` (${PI.length})` : "");
   $("#i-pl").innerHTML = PI.length ? tbl(["Item", "Place", "Quantity", "Problem", ""], PI.map(([i, l, m]) => [`<b>${esc(i.name)}</b>${S.br === "all" && multiBr() ? ` <span class="b info">${esc(brName(i.branch))}</span>` : ""}`, esc(LOCN[l]), esc(fq(i, locQ(i, l))), `<span class="errt">${esc(m)}</span>`,
@@ -1499,13 +1501,13 @@ const payOutText = (x) => (x.pay ? ["transfer", "pos", "cash"].filter((k) => x.p
    PURCHASES
    ===================================================================== */
 SHELL.purchases = () => {
-  $("#p-purchases").innerHTML = `<div class="ph"><p class="mute" id="pu-s"></p><span class="sp"></span><button class="btn" id="pu-n">+ New purchase</button></div>
+  $("#p-purchases").innerHTML = `<div class="ph"><p class="mute" id="pu-s"></p><span class="sp"></span><button class="btn ghost" id="pu-rs" hidden>Restock low items</button><button class="btn" id="pu-n">+ New purchase</button></div>
     <div class="card" id="pu-pc"><h2>Paid for, not yet delivered</h2><p class="mute" style="margin:-.5rem 0 1rem">The supplier owes these goods. They are not in Inventory until they arrive. Also listed under Debts → Owed to us.</p><div class="tw" id="pu-p"></div></div>
     <div class="card"><h2>Purchase history</h2>
       <div class="chips" id="pu-r" role="group" aria-label="Period">${[["today", "Today"], ["yday", "Yesterday"], ["week", "This week"], ["7", "Last 7 days"], ["month", "This month"], ["lmonth", "Last month"], ["custom", "Choose dates…"]].map(([k, n]) => `<button type="button" data-r="${k}">${n}</button>`).join("")}</div>
       <div class="ph" style="margin-bottom:1rem"><input type="search" id="pu-q" placeholder="Search supplier or item, e.g. Mama Nkechi, rice" style="max-width:380px" aria-label="Search purchases"></div>
       <div class="kpis" id="pu-k"></div><div id="pu-bs"></div><div class="tw" id="pu-l"></div></div>`;
-  $("#pu-n").onclick = purDlg;
+  $("#pu-n").onclick = () => purDlg(); $("#pu-rs").onclick = restockDlg;
   $("#pu-q").oninput = RENDER.purchases;
   $("#pu-r").onclick = (e) => { const b = e.target.closest("[data-r]"); if (!b) return; const sel = $("#r-sel"); sel.value = b.dataset.r; sel.dispatchEvent(new Event("change")); if (b.dataset.r === "custom") sel.scrollIntoView({ block: "nearest" }); RENDER.purchases(); };
   $("#pu-p").onclick = (e) => { const b = e.target.closest("[data-id]"); if (b) goodsDlg(S.debts.find((x) => x.id === b.dataset.id)); };
@@ -1513,6 +1515,7 @@ SHELL.purchases = () => {
 const purItems = (p) => (p.items || []).map((i) => `${r2(i.qty)} ${pl(i.unit, i.qty)} ${i.name} @ ${money(i.cost)}${i.to && i.to !== "store" ? " → " + LOCN[i.to].toLowerCase() : ""}`).join(", ");
 const goodsDebts = () => S.debts.filter((d) => d.status === "open" && d.type === "in" && (d.items || []).some((i) => i.qty > 0));
 RENDER.purchases = () => {
+  { const n = lowList().length, b = $("#pu-rs"); b.hidden = !n; b.textContent = `Restock low items (${n})`; }
   const q = ($("#pu-q")?.value || "").trim().toLowerCase();
   const P = S.pur.filter((p) => !q || [p.supplier, p.phone, purItems(p)].join(" ").toLowerCase().includes(q));
   $$("#pu-r button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.r === (S.rkey || "today")));
@@ -1556,19 +1559,31 @@ function stockIn(bt, items, qtys) {
 // A debt: type "in" = owed to us, "out" = we owe
 const newDebt = (bt, d) => { const ref = doc(col("debts")); bt.set(ref, { phone: "", desc: "", items: [], refId: "", src: "manual", ...d, paid: 0, balance: d.amount, status: "open", ...stamp0() }); return ref; };
 // A purchase is one market trip: one section per supplier, each with its own items, payment and delivery
-const supBlock = (k) => `<section class="sup" data-k="${k}"><div class="ph"><h3 class="sp">Supplier ${k + 1}</h3>${k ? '<button type="button" class="btn danger sm" data-rmsup>Remove this supplier</button>' : ""}</div>
+const supBlock = (k, rm) => `<section class="sup" data-k="${k}"><div class="ph"><h3 class="sp">Supplier ${k + 1}</h3>${k || rm ? '<button type="button" class="btn danger sm" data-rmsup>Remove this supplier</button>' : ""}</div>
   <div class="grid2"><label>Supplier name<input name="s" maxlength="80" list="supl" placeholder="e.g. Mama Nkechi, Mile 3 market" autocomplete="off"></label><label>Supplier phone<input name="ph" type="tel" maxlength="20"></label></div>
   <div class="lines">${purLine()}</div><div><button type="button" class="btn ghost sm" data-addln>+ Add another item from this supplier</button></div>
   <div class="sum"><div class="big"><span>This supplier's total</span><span data-sub>₦0</span></div></div>
   ${outPayBox()}
   <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.4rem">Have this supplier's goods arrived?</legend>
     <div class="methods"><label><input type="radio" name="dv${k}" value="yes" checked><span>Yes, received now</span></label><label><input type="radio" name="dv${k}" value="no"><span>Paid, waiting for delivery</span></label></div></fieldset></section>`;
-function purDlg() {
+// Low or finished items, with a suggested quantity (in the unit it is bought in) that brings stock back to about twice the alert level
+const lowList = () => S.inv.filter(isLow).sort((a, b) => (+a.qty > 0) - (+b.qty > 0) || a.name.localeCompare(b.name));
+const restockQty = (i) => Math.max(1, Math.ceil((2 * lowAt(i) - Math.max(0, +i.qty || 0)) / per(i)));
+// Last supplier each item was bought from (from the purchases loaded), to group the restock list
+const lastSupplier = (i) => { const P = [...(S.raw.pur || [])].sort((a, b) => b.at - a.at).find((p) => (p.items || []).some((x) => (x.name || "").toLowerCase() === i.name.toLowerCase())); return P ? { name: (P.supplier || "").trim(), phone: P.phone || "" } : null; };
+function restockDlg() {
+  if (!can("purchases")) return toast("You do not have permission to record purchases.", true);
+  const L = lowList(); if (!L.length) return toast("Nothing is low right now.");
+  purDlg(L);
+}
+function purDlg(pre) {
   if (!needBr()) return;
+  if (pre && !Array.isArray(pre)) pre = null;   // called from a button click
   const SUP = suppliers();
   modal({
-    title: "New purchase", submit: "Save purchase", wide: true,
+    title: pre ? `Restock low items (${pre.length})` : "New purchase", submit: "Save purchase", wide: true,
     body: `<datalist id="supl">${Object.keys(SUP).map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      ${pre ? `<div class="note">All low or finished items are listed below${pre.some(lastSupplier) ? ", grouped by the supplier you last bought them from" : ""}, with a suggested quantity (enough to get back to about twice the alert level). <b>Remove (✕) anything you do not want to buy now</b>, change quantities and prices, then save. Items you remove stay on the low list.</div>` : ""}
       <p class="hint">Add one section per supplier. Put everything bought from the same place in the same section. Buy in any unit an item has (bags or paints, crates or bottles); the system converts. Missing item? Choose “+ Add a new item…” in the list. <b>Put in</b> starts at each item's usual place (fresh meat and fish: Freezer); choose <b>Kitchen</b> for anything going straight to the pot.</p>
       <div id="sups">${supBlock(0)}</div><div><button type="button" class="btn ghost" id="sup-a">+ Add another supplier</button></div>
       <div class="sum"><div class="big"><span>Total for this trip</span><span id="pl-t">₦0</span></div><div class="mute" id="pl-n"></div></div>
@@ -1596,14 +1611,27 @@ function purDlg() {
         const sec = e.target.closest(".sup"); if (!sec) return;
         if (e.target.closest("[data-addln]")) { sec.querySelector(".lines").insertAdjacentHTML("beforeend", purLine()); up(); $$(".ln", sec).slice(-1)[0].querySelector("select").focus(); }
         else if (e.target.closest(".rm") && $$(".ln", sec).length > 1) { e.target.closest(".ln").remove(); up(); }
+        else if (e.target.closest(".rm")) { const l = e.target.closest(".ln"); l.querySelector("[name=pi]").value = ""; l.querySelector("[name=pq]").value = ""; l.querySelector("[name=pc]").value = ""; const a = l.querySelector(".av"); if (a) a.remove(); up(); }
         else if (e.target.closest("[data-rmsup]")) { sec.remove(); $$(".sup h3", f).forEach((h, j) => (h.textContent = "Supplier " + (j + 1))); up(); }
       };
       $("#sups").addEventListener("change", up); $("#sups").addEventListener("input", up);
-      wire($(".sup", f)); up();
+      if (pre) {   // fill one section per last supplier; items never bought (or not in the loaded period) go in a section of their own
+        const G = new Map(); pre.forEach((i) => { const ls = lastSupplier(i), key = ls?.name || ""; if (!G.has(key)) G.set(key, { phone: ls?.phone || "", items: [] }); G.get(key).items.push(i); });
+        const groups = [...G.entries()].sort((a, b) => (a[0] === "") - (b[0] === ""));
+        $("#sups").innerHTML = groups.map((g, j) => supBlock(j, groups.length > 1)).join(""); k = groups.length;
+        groups.forEach(([name, g], j) => { const sec = $$(".sup", f)[j]; sec.dataset.auto = 1; sec.querySelector("[name=s]").value = name; sec.querySelector("[name=ph]").value = g.phone;
+          sec.querySelector(".lines").innerHTML = g.items.map(() => purLine()).join("");
+          $$(".ln", sec).forEach((l, n) => { const i = g.items[n]; l.querySelector("[name=pi]").value = i.id; l.insertAdjacentHTML("beforeend", `<small class="av mute">Left: ${esc((+i.qty || 0) <= 0 ? "none (finished)" : fq(i, i.qty))} · alert at ${esc(fq(i, lowAt(i)))}</small>`); });
+          wire(sec); });
+        up();
+        $$(".sup .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value); if (i) { l.querySelector("[name=pq]").value = restockQty(i); } });
+        up();
+      } else wire($(".sup", f));
+      up();
     },
     onSubmit: async (f) => {
       const secs = $$(".sup", f).map((sec, j) => ({ sec, j, name: sec.querySelector("[name=s]").value.trim(), ph: sec.querySelector("[name=ph]").value.trim(), items: lineItems(sec) }));
-      const used = secs.filter((x) => x.items.length || x.name);
+      const used = secs.filter((x) => x.items.length || (x.name && !x.sec.dataset.auto));
       if (!used.length) fail("Add a supplier and at least one item.");
       used.forEach((x) => { if (!x.name) fail(`Enter the name of supplier ${x.j + 1}.`); if (!x.items.length) fail(`Add at least one item with a quantity for ${x.name}.`); });
       const plan = used.map((x) => { const total = sum(x.items, (i) => i.total), pay = outPayRead(x.sec, total), got = x.sec.querySelector('input[name^="dv"]:checked').value === "yes";
