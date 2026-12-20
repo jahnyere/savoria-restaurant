@@ -998,8 +998,8 @@ const locText = (i) => LOCS.map(([k, n]) => [n, locQ(i, k)]).filter((x, j) => j 
 const bestLoc = (i, q = 0, ord = LOCS.map(([k]) => k)) => ord.find((k) => locQ(i, k) >= q && locQ(i, k) > 0) || ord.find((k) => locQ(i, k) > 0) || ord[0];
 const cookLine = (id = "", q = "") => `<div class="ln ln5"><label>Item<select name="ii">${ingOpts(id)}</select></label><label><span class="u">Amount</span><input name="iq" type="number" min="0" step="any" value="${q}"></label>
   <label>Taken from<select name="if">${LOCS.map(([k, n]) => opt(k, n)).join("")}</select></label><span class="hint av" style="align-self:center"></span><button type="button" class="rm" aria-label="Remove ingredient">✕</button></div>`;
-function cookRefresh(f, pick) {
-  $$("#ings .ln", f).forEach((l) => {
+function cookRefresh(root, pick) {
+  $$(".ings .ln", root).forEach((l) => {
     const i = inv(l.querySelector("select").value), fr = l.querySelector("select[name=if]");
     l.querySelector(".u").textContent = i ? `Amount (${useUnit(i)})` : "Amount";
     l.querySelector(".av").textContent = i ? locText(i) : "";
@@ -1007,56 +1007,79 @@ function cookRefresh(f, pick) {
     l.dataset.item = i ? i.id : "";
   });
 }
-const ingLine = (id = "", q = "") => `<div class="ln"><label>Item<select name="ii">${ingOpts(id)}</select></label><label><span class="u">Amount</span><input name="iq" type="number" min="0" step="any" value="${q}"></label><span class="hint av" style="align-self:center"></span><button type="button" class="rm" aria-label="Remove ingredient">✕</button></div>`;
-function lineRefresh(f) {
-  $$(".ln", f).forEach((l) => {
-    const i = inv(l.querySelector("select").value);
-    l.querySelector(".u").textContent = i ? `Amount (${useUnit(i)})` : "Amount";
-    l.querySelector(".av").textContent = i ? `In store: ${fq(i, i.qty || 0)}` : "";
-  });
-}
+// Record cooking for several foods at once. Each food is its own block with its recipe ingredients;
+// a summary at the bottom adds up plates, value and the ingredients taken from each place.
 function cookDlg() {
   if (!needBr()) return;
   const C = cooked(); if (!C.length) return toast("No cooked foods on the menu yet.", true);
+  const foodBlock = (mid) => `<div class="sup ckf"><div class="ckh"><b class="ckn"></b><button type="button" class="btn ghost sm ck-rm">Remove this food</button></div>
+    <div class="grid2"><label>Food cooked<select name="m">${C.map((m) => opt(m.id, m.name, m.id === mid)).join("")}</select></label>
+    <label><span class="ck-c">How many containers?</span><input name="c" type="number" min="0.25" step="0.25" value="1"></label></div>
+    <div class="note ck-x" aria-live="polite"></div>
+    <div><b>Ingredients used</b> <span class="hint">from this food's recipe. Change any amount to what was really used.</span></div>
+    <div class="lines ings"></div><div><button type="button" class="btn ghost sm ck-ai">+ Add ingredient</button></div></div>`;
+  const read = (B) => { const m = menuItem(B.querySelector("[name=m]").value), c = num(B.querySelector("[name=c]").value);
+    const ings = $$(".ings .ln", B).map((l) => ({ id: l.querySelector("select").value, q: num(l.querySelector("input[name=iq]").value), fr: l.querySelector("select[name=if]").value })).filter((x) => x.id && x.q > 0);
+    return { m, c, units: r2(c * (+m.perC || 0)), ings, cost: sum(ings, (x) => x.q * costUse(inv(x.id))) }; };
   modal({
     title: "Record cooking", submit: "Save cooking record", wide: true,
-    body: `<div class="grid2"><label>Food cooked<select name="m">${C.map((m) => opt(m.id, m.name)).join("")}</select></label>
-      <label><span id="ck-c">How many containers?</span><input name="c" type="number" min="0.25" step="0.25" value="1"></label></div>
-      <div class="note" id="ck-x" aria-live="polite"></div>
-      <div><h3>Ingredients used</h3><p class="hint">Filled from this food's recipe. Change any amount to what was really used, and say where it was taken from (store, kitchen, fridge or freezer). It is deducted from Inventory.</p></div>
-      <div class="lines" id="ings"></div><div><button type="button" class="btn ghost sm" id="add-ing">+ Add ingredient</button></div>`,
+    body: `<p class="hint" style="margin:0">Add every food cooked in this batch. Each food takes its ingredients from its recipe, and you can change any amount and say where it was taken from (store, kitchen, fridge or freezer). Everything is deducted from Inventory when you save.</p>
+      <div id="ckfs" style="display:grid;gap:1rem">${foodBlock(C[0].id)}</div>
+      <div><button type="button" class="btn" id="ck-af">+ Add another food</button></div>
+      <div id="ck-sum" aria-live="polite"></div>`,
     onOpen: (f) => {
-      const fill = () => {
-        const m = menuItem(f.m.value), c = num(f.c.value);
-        $("#ck-c").textContent = `How many ${m.container || "cooler"}s?`;
-        $("#ings").innerHTML = (m.recipe || []).map((r) => cookLine(inv(r.inv)?.id || "", r2(r.qty * c))).join("") || cookLine();
-        cookRefresh(f, true); calc();
-      };
+      const box = $("#ckfs");
+      const fill = (B) => { const m = menuItem(B.querySelector("[name=m]").value), c = num(B.querySelector("[name=c]").value);
+        B.querySelector(".ck-c").textContent = `How many ${m.container || "cooler"}s?`;
+        B.querySelector(".ings").innerHTML = (m.recipe || []).map((r) => cookLine(inv(r.inv)?.id || "", r2(r.qty * c))).join("") || cookLine();
+        $$(".ings .ln", B).forEach((l, k) => { const r = (m.recipe || [])[k]; if (r) l.dataset.base = r.qty; });
+        cookRefresh(B, true); };
+      const scale = (B) => { const c = num(B.querySelector("[name=c]").value);   // new container count: rescale recipe lines nobody edited
+        $$(".ings .ln", B).forEach((l) => { if (l.dataset.base && !l.dataset.ed) l.querySelector("input[name=iq]").value = r2(+l.dataset.base * c); }); cookRefresh(B, true); };
       const calc = () => {
-        const m = menuItem(f.m.value), c = num(f.c.value), u = r2(c * (+m.perC || 0));
-        const cost = sum($$(".ln", f), (l) => num(l.querySelector("input").value) * costUse(inv(l.querySelector("select").value)));
-        $("#ck-x").innerHTML = `Expected: <b>${u} ${esc(m.unit || "plate")}s</b> (${r2(c)} ${esc(m.container || "cooler")} × ${r2(m.perC || 0)}) · Sales value <b>${money(u * m.price)}</b>${cost ? ` · Ingredient cost ${money(cost)} · Expected gain <b>${money(u * m.price - cost)}</b>` : ""}`;
+        const Bs = $$(".ckf", box), R = Bs.map(read), seen = {};
+        const er = f.closest("dialog")?.querySelector(".err"); if (er) er.textContent = "";
+        Bs.forEach((B, k) => { const x = R[k], dup = seen[x.m.id]; seen[x.m.id] = 1;
+          B.querySelector(".ckn").textContent = `Food ${k + 1}: ${x.m.name}`; B.querySelector(".ck-rm").hidden = Bs.length < 2; B.classList.toggle("bad", !!dup);
+          B.querySelector(".ck-x").innerHTML = dup ? `<b>${esc(x.m.name)}</b> is already listed above. Put it all in one food block.` : `Expected <b>${x.units} ${esc(x.m.unit || "plate")}s</b> (${r2(x.c)} ${esc(x.m.container || "cooler")} × ${r2(x.m.perC || 0)}) · Sales value <b>${money(x.units * x.m.price)}</b>${x.cost ? ` · Ingredient cost ${money(x.cost)} · Expected gain <b>${money(x.units * x.m.price - x.cost)}</b>` : ""}`; });
+        // all ingredients together, per place, against what is there
+        const T = {}; R.forEach((x) => x.ings.forEach((g) => { const k = g.id + "|" + g.fr; T[k] = (T[k] || 0) + g.q; }));
+        const rows = Object.entries(T).map(([k, q]) => { const [id, fr] = k.split("|"), i = inv(id), have = locQ(i, fr), ok = q <= have + 1e-9;
+          return [esc(i.name), esc(LOCN[fr]), esc(fq(i, q)), esc(fq(i, Math.max(0, have))), ok ? '<span class="b ok">Enough</span>' : `<span class="b bad">Short by ${esc(fq(i, q - have))}</span>${OFFSTORE.concat("store").some((l) => l !== fr && locQ(i, l) > 0) ? `<br><small class="mute">${esc(locText(i))}. Add another line for the rest from there.</small>` : ""}`]; });
+        const tv = sum(R, (x) => x.units * x.m.price), tc = sum(R, (x) => x.cost);
+        $("#ck-sum").innerHTML = `<div class="card" style="padding:1rem;display:grid;gap:1rem"><h3 style="margin:0">Summary of this cooking</h3>
+          ${tbl(["Food", "Cooked", "#Plates expected", "#Sales value", "#Ingredient cost"], R.map((x) => [esc(x.m.name), esc(`${r2(x.c)} ${x.m.container || "cooler"}${x.c === 1 ? "" : "s"}`), `${x.units} ${esc(x.m.unit || "plate")}s`, money(x.units * x.m.price), x.cost ? money(x.cost) : "—"]).concat([[`<b>Total (${R.length} food${R.length > 1 ? "s" : ""})</b>`, "", "", `<b>${money(tv)}</b>`, `<b>${money(tc)}</b>`]]))}
+          ${rows.length ? `<div><b>Ingredients taken (all foods together)</b>${tbl(["Item", "From", "Taking", "There now", "Check"], rows)}</div>` : ""}</div>`;
       };
-      f.m.onchange = fill; f.c.oninput = calc; f.c.onchange = fill;
-      $("#add-ing").onclick = () => { $("#ings").insertAdjacentHTML("beforeend", cookLine()); cookRefresh(f); };
-      $("#ings").onclick = (e) => { if (e.target.closest(".rm")) { e.target.closest(".ln").remove(); calc(); } };
-      $("#ings").onchange = (e) => { if (e.target.name !== "if") cookRefresh(f); calc(); }; $("#ings").oninput = calc;
-      fill();
+      const wire = (B) => { fill(B); };
+      box.addEventListener("change", (e) => { const B = e.target.closest(".ckf"); if (!B) return;
+        if (e.target.name === "m") fill(B); else if (e.target.name === "c") scale(B); else if (e.target.name === "ii") cookRefresh(B); calc(); });
+      box.addEventListener("input", (e) => { const l = e.target.closest(".ln"); if (l && e.target.name === "iq") l.dataset.ed = 1; if (e.target.name === "c") scale(e.target.closest(".ckf")); calc(); });
+      box.addEventListener("click", (e) => { const B = e.target.closest(".ckf"); if (!B) return;
+        if (e.target.closest(".rm")) { e.target.closest(".ln").remove(); calc(); }
+        else if (e.target.closest(".ck-ai")) { B.querySelector(".ings").insertAdjacentHTML("beforeend", cookLine()); cookRefresh(B); B.querySelector(".ings .ln:last-child select").focus(); }
+        else if (e.target.closest(".ck-rm")) { B.remove(); calc(); } });
+      $("#ck-af").onclick = () => { const used = new Set($$(".ckf [name=m]", box).map((s) => s.value)), next = C.find((m) => !used.has(m.id)) || C[0];
+        box.insertAdjacentHTML("beforeend", foodBlock(next.id)); const B = box.lastElementChild; wire(B); calc(); B.querySelector("[name=m]").focus(); B.scrollIntoView({ block: "nearest" }); };
+      wire(box.firstElementChild); calc();
     },
     onSubmit: async (f) => {
-      const m = menuItem(f.m.value), c = num(f.c.value); if (!(c > 0)) fail("Enter how many containers were cooked.");
-      if (!(+m.perC > 0)) fail(`Set how many ${m.unit || "plate"}s one ${m.container || "cooler"} of ${m.name} gives (Admin settings → Menu and prices).`);
-      const use = {};
-      $$("#ings .ln", f).forEach((l) => { const id = l.querySelector("select").value, q = num(l.querySelector("input[name=iq]").value), fr = l.querySelector("select[name=if]").value; if (id && q > 0) use[id + "|" + fr] = (use[id + "|" + fr] || 0) + q; });
-      const ings = Object.entries(use).map(([k, q]) => { const [id, fr] = k.split("|"), i = inv(id), have = locQ(i, fr);
-        if (q > have + 1e-9) fail(`Not enough ${i.name} in the ${LOCN[fr].toLowerCase()} (has ${fq(i, Math.max(0, have))}). ${locText(i)}. Choose another place, move stock, or record the purchase first.`);
-        return { id, name: i.name, qty: r2(q), useUnit: useUnit(i), from: fr, cost: Math.round(q * costUse(i)) }; });
-      if (!ings.length) fail("Add at least one ingredient used.");
-      const units = r2(c * m.perC), bt = writeBatch(db);
-      bt.set(doc(col("production")), { menuId: m.id, name: m.name, containers: c, container: m.container || "cooler", units, unit: m.unit || "plate", ings, cost: sum(ings, (x) => x.cost), expected: Math.round(units * m.price), ...stamp0() });
-      ings.forEach((x) => bt.update(doc(db, "inventory", x.id), takeOut(invExact(x.id), x.qty, x.from).upd));
-      bt.update(doc(db, "menu", m.id), qUpd({ kit: units }));
-      await commit(bt); toast(`${units} ${m.unit || "plate"}s of ${m.name} added to the kitchen`);
+      const R = $$("#ckfs .ckf", f).map(read), seen = {};
+      R.forEach((x) => { if (seen[x.m.id]) fail(`${x.m.name} is listed twice. Put it all in one food block.`); seen[x.m.id] = 1;
+        if (!(x.c > 0)) fail(`Enter how many containers of ${x.m.name} were cooked.`);
+        if (!(+x.m.perC > 0)) fail(`Set how many ${x.m.unit || "plate"}s one ${x.m.container || "cooler"} of ${x.m.name} gives (Admin settings → Menu and prices).`);
+        if (!x.ings.length) fail(`Add at least one ingredient used for ${x.m.name}.`); });
+      const T = {}; R.forEach((x) => x.ings.forEach((g) => { const k = g.id + "|" + g.fr; T[k] = (T[k] || 0) + g.q; }));
+      Object.entries(T).forEach(([k, q]) => { const [id, fr] = k.split("|"), i = inv(id), have = locQ(i, fr);
+        if (q > have + 1e-9) fail(`Not enough ${i.name} in the ${LOCN[fr].toLowerCase()} for all the foods (needs ${fq(i, q)}, has ${fq(i, Math.max(0, have))}). ${locText(i)}. Choose another place, move stock, or record the purchase first.`); });
+      const bt = writeBatch(db), batch = doc(col("production")).id;
+      R.forEach((x) => { const use = {}; x.ings.forEach((g) => { const k = g.id + "|" + g.fr; use[k] = (use[k] || 0) + g.q; });
+        const ings = Object.entries(use).map(([k, q]) => { const [id, fr] = k.split("|"), i = inv(id); return { id, name: i.name, qty: r2(q), useUnit: useUnit(i), from: fr, cost: Math.round(q * costUse(i)) }; });
+        bt.set(doc(col("production")), { menuId: x.m.id, name: x.m.name, containers: x.c, container: x.m.container || "cooler", units: x.units, unit: x.m.unit || "plate", ings, cost: sum(ings, (g) => g.cost), expected: Math.round(x.units * x.m.price), batch, ...stamp0() });
+        bt.update(doc(db, "menu", x.m.id), qUpd({ kit: x.units })); });
+      Object.entries(T).forEach(([k, q]) => { const [id, fr] = k.split("|"); bt.update(doc(db, "inventory", id), takeOut(invExact(id), r2(q), fr).upd); });
+      await commit(bt);
+      toast(R.length > 1 ? `${R.length} foods recorded: ${R.map((x) => `${x.units} ${x.m.name}`).join(", ")}` : `${R[0].units} ${R[0].m.unit || "plate"}s of ${R[0].m.name} added to the kitchen`);
     }
   });
 }
