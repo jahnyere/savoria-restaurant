@@ -1581,7 +1581,10 @@ function purDlg() {
         if (t?.name === "pi" && t.value === "__new") { t.value = ""; quickItem((id) => { $$("select[name=pi]", f).forEach((x) => { const v = x === t ? id : x.value; x.innerHTML = itemOpts(v); }); up({ target: t }); }); return; }
         if (t?.name === "s") { const ph = t.closest(".sup").querySelector("[name=ph]"); if (!ph.value && SUP[t.value.trim()]) ph.value = SUP[t.value.trim()]; }
         $$(".sup .ln", f).forEach((l) => { const i = inv(l.querySelector("[name=pi]").value), us = l.querySelector("[name=pu]"), c = l.querySelector("[name=pc]");
-          if (i && l.dataset.item !== i.id) { us.innerHTML = unitsOf(i).map(([u], j) => opt(j, pl(u, 2))).join(""); l.dataset.item = i.id; c.value = i.cost || ""; l.querySelector("[name=pt]").value = homeOf(i); l.dataset.u = "0"; }
+          if (i && l.dataset.item !== i.id) { us.innerHTML = unitOptsBuy(i); l.dataset.item = i.id; c.value = i.cost || ""; l.querySelector("[name=pt]").value = homeOf(i); l.dataset.u = "0"; }
+          if (i && t === us && us.value === "__nu") { us.value = l.dataset.u || "0";
+            return addUnitDlg(i, (unit) => { const i2 = inv(i.id), j = unitsOf(i2).findIndex(([u]) => u === unit); $$(".sup .ln", f).forEach((x) => { if (x.dataset.item === i.id) { const keep = x === l ? j : +x.querySelector("[name=pu]").value; x.querySelector("[name=pu]").innerHTML = unitOptsBuy(i2); x.querySelector("[name=pu]").value = String(keep); } });
+              const [, m0] = unitsOf(i2)[0], [, m1] = unitsOf(i2)[j]; c.value = i2.cost ? Math.round(i2.cost * m1 / m0) : ""; l.dataset.u = String(j); up(); }); }
           if (i && t === us) { const [, m0] = unitsOf(i)[+l.dataset.u || 0], [, m1] = unitsOf(i)[+us.value]; if (num(c.value)) c.value = Math.round(num(c.value) * m1 / m0); l.dataset.u = us.value; }
           if (!i) { us.innerHTML = ""; l.dataset.item = ""; } });
         const secs = $$(".sup", f); secs.forEach((sec) => { sec.querySelector("[data-sub]").textContent = money(sum(lineItems(sec), (x) => x.total)); sec._payUp?.(); });
@@ -1622,6 +1625,33 @@ function purDlg() {
   });
 }
 // Quick "add a new item" form that opens on top of another form
+// Unit choices on a purchase line, plus a way to add another buying unit (e.g. carton for salt) on the spot
+const unitOptsBuy = (i) => unitsOf(i).map(([u], j) => opt(j, pl(u, 2))).join("") + (can("inventory") ? '<option value="__nu">+ Add another unit (e.g. carton)…</option>' : "");
+function addUnitDlg(i, done) {
+  const d = $("#dlg2"), small = i.useUnit || i.unit;
+  d.innerHTML = `<form novalidate><div class="mh"><h2>Another way to buy ${esc(i.name)}</h2><button type="button" class="x" data-c aria-label="Close">×</button></div><div class="mb">
+    <p class="mute" style="margin:0">Now bought in: ${esc(unitsOf(i).map(([u, m]) => m === 1 ? pl(u, 2) : `${u} (${r2(m)} ${pl(small, m)})`).join(", "))}.</p>
+    <label>New unit<select name="u"><option value="">Choose</option>${UNITS.filter((x) => !unitsOf(i).some(([u]) => u === x)).map((x) => opt(x, x, x === "carton")).join("")}</select></label>
+    <label>How many <b>${esc(pl(small, 2))}</b> in 1 <span class="un">carton</span>?<input name="p" type="number" min="0" step="any" placeholder="e.g. 550"></label>
+    ${/tablespoon|teaspoon/.test(small) ? `<p class="hint">Use the weight on the pack: 1 tablespoon of salt is about 18 g (1 kg ≈ 55 tablespoons ≈ 165 teaspoons). A 10 kg carton ≈ 550 tablespoons ≈ 1,650 teaspoons.</p>` : ""}</div>
+    <div class="mf"><p class="err" role="alert"></p><button type="button" class="btn ghost" data-c>Cancel</button><button class="btn">Add unit</button></div></form>`;
+  const f = d.querySelector("form"), er = f.querySelector(".err");
+  f.u.onchange = () => { $(".un", f).textContent = f.u.value || "of these"; };
+  $$("[data-c]", f).forEach((b) => (b.onclick = () => d.close()));
+  f.onsubmit = async (e) => {
+    e.preventDefault(); er.textContent = "";
+    const u = f.u.value, p = r2(num(f.p.value));
+    if (!u) return (er.textContent = "Choose the new unit.");
+    if (!(p > 0)) return (er.textContent = `Enter how many ${pl(small, 2)} are in 1 ${u}.`);
+    const alt = [...altOf(i), { unit: u, per: p }].slice(-2), bt = writeBatch(db);
+    S.invAll.filter((x) => x.name.toLowerCase() === i.name.toLowerCase()).forEach((x) => bt.update(doc(db, "inventory", x.id), { alt }));
+    lg(bt, "Added a buying unit", `${i.name}: 1 ${u} = ${p} ${pl(small, p)}`);
+    try { await commit(bt); } catch (x) { return (er.textContent = x.message); }
+    S.invAll.forEach((x) => { if (x.name.toLowerCase() === i.name.toLowerCase()) x.alt = alt; });
+    d.close(); toast(`${i.name} can now be bought by the ${u}.`); done(u);
+  };
+  d.showModal(); f.u.focus();
+}
 function quickItem(done) {
   const d = $("#dlg2");
   d.innerHTML = `<form novalidate><div class="mh"><h2>Add a new item</h2><button type="button" class="x" data-c aria-label="Close">×</button></div><div class="mb">
