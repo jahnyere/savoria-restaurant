@@ -1024,7 +1024,7 @@ const waitList = () => (S.today || []).filter((o) => (o.branch || "main") === cu
 const callOut = (o) => { if (!("speechSynthesis" in window)) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(`Order number ${o.ticket}${o.customer ? ", " + o.customer : ""}. Your order is ready.`); u.lang = "en-GB"; u.rate = 0.9; speechSynthesis.speak(u); } catch (e) { } };
 SHELL.collect = () => {
   $("#p-collect").innerHTML = `<div class="ph noprint"><p class="mute sp" style="margin:0">Paid orders waiting to be handed over. Press <b>Ready</b> when the food is packed or plated: the number is called out and shows on the customer screen. Press <b>Collected</b> when the customer has it.</p>
-    <button class="btn ghost" id="cl-tv">Customer screen (TV)</button></div>
+    <button class="btn ghost" id="cl-all" hidden>Mark all collected</button><button class="btn ghost" id="cl-tv">Customer screen (TV)</button></div>
     <div class="cols"><div class="card"><h2>Being prepared <span class="b grey" id="cl-n1"></span></h2><div class="tks" id="cl-p"></div></div>
     <div class="card"><h2>Ready, waiting for the customer <span class="b ok" id="cl-n2"></span></h2><div class="tks" id="cl-r"></div></div></div>
     <div class="card"><h2>Collected today</h2><p class="mute" id="cl-s" style="margin:-.5rem 0 1rem"></p><div class="tw" id="cl-d"></div></div>`;
@@ -1038,6 +1038,11 @@ SHELL.collect = () => {
     catch (x) { b.disabled = false; toast(x.message, true); }
   };
   $("#cl-tv").onclick = tvOpen;
+  // End of the day: clear orders that were handed over but never tapped (up to 400 at a time)
+  $("#cl-all").onclick = () => { const W = waitList(); if (!W.length) return;
+    modal({ title: "Mark all collected", submit: `Mark ${W.length} collected`, body: `<p>Mark all <b>${W.length}</b> waiting order${W.length > 1 ? "s" : ""} in ${esc(brName(curB()))} as collected? Use this only when the customers already have their food. Your name and the time are recorded on each one.</p>`,
+      onSubmit: async () => { for (let i = 0; i < W.length; i += 400) { const bt = writeBatch(db); W.slice(i, i + 400).forEach((o) => bt.update(doc(db, "orders", o.id), { served: true, servedAt: serverTimestamp(), servedBy: S.u.uid, servedByName: byName() })); await commit(bt); }
+        toast(`${W.length} orders marked collected`); } }); };
 };
 const tkCard = (o) => { const w = mins(o.at), late = w >= 15;
   return `<article class="tk2${o.ready ? " rdy" : ""}" aria-label="Order number ${o.ticket}">
@@ -1049,7 +1054,7 @@ const tkCard = (o) => { const w = mins(o.at), late = w >= 15;
 RENDER.collect = () => {
   if (!curB()) { $("#cl-p").innerHTML = empty("Choose a branch at the top of the page."); $("#cl-r").innerHTML = ""; $("#cl-d").innerHTML = ""; return; }
   const W = waitList(), P = W.filter((o) => !o.ready), R = W.filter((o) => o.ready);
-  $("#cl-n1").textContent = P.length; $("#cl-n2").textContent = R.length;
+  $("#cl-n1").textContent = P.length; $("#cl-n2").textContent = R.length; $("#cl-all").hidden = !W.length;
   $("#cl-p").innerHTML = P.length ? P.map(tkCard).join("") : empty("No orders being prepared.");
   $("#cl-r").innerHTML = R.length ? R.map(tkCard).join("") : empty("No orders waiting for customers.");
   const D = (S.today || []).filter((o) => (o.branch || "main") === curB() && o.status === "done" && o.served === true && o.servedAt).map((o) => ({ ...o, sv: toD(o.servedAt) })).sort((a, b) => b.sv - a.sv);
@@ -2195,7 +2200,7 @@ function eodCard({ O, V, rev, recon, TC }) {
   const MO = moneyOut(), open = S.tills.filter((t) => t.status === "open"), wait = O.filter((o) => o.served === false);
   const today = R.f === ymd(new Date()), left = cooked().filter((m) => (m.posQty || 0) > 0 || (m.kitchenQty || 0) > 0);
   const chk = [open.length ? `<span class="b warn">${open.length} till${open.length > 1 ? "s" : ""} still open: ${esc(open.map((t) => t.byName).join(", "))}</span>` : `<span class="b ok">All tills closed</span>`,
-    wait.length ? `<span class="b warn">${wait.length} paid order${wait.length > 1 ? "s" : ""} not marked collected: ${esc(wait.map((o) => "No. " + o.ticket).join(", "))}</span>` : "",
+    wait.length ? `<span class="b warn">${wait.length} paid order${wait.length > 1 ? "s" : ""} not marked collected: ${esc(wait.slice(0, 8).map((o) => "No. " + o.ticket).join(", "))}${wait.length > 8 ? ` and ${wait.length - 8} more` : ""}</span>` : "",
     TC.some((t) => t.variance) ? `<span class="b bad">Till difference ${money(sum(TC, (t) => t.variance || 0))}</span>` : TC.length ? '<span class="b ok">Tills balanced</span>' : ""].filter(Boolean).join(" ");
   return `<div class="card" id="eod"><div class="ph"><h2 class="sp" tabindex="-1">End-of-day report · ${esc(fDate(R.from))}</h2><button class="btn sm noprint" id="eod-p" type="button">Print this page</button></div>
     <p class="mute" style="margin:.2rem 0 1rem">${esc(S.set?.name || "Savoria")} · ${esc(S.br === "all" ? "All branches" : brName(curB()))} · printed ${esc(fDT(new Date()))} by ${esc(byName())}</p>
