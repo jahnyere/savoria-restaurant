@@ -371,9 +371,39 @@ tr.same td{border-top:0}
   dialog{width:calc(100vw - .75rem);max-height:95vh}
   .mf .btn{flex:1}
 }
-@media(max-width:380px){.kpis{grid-template-columns:1fr}}
+@media(max-width:300px){.kpis{grid-template-columns:1fr}}
 .page>*,.cols>*,.kpis>*,.pos>*{min-width:0}
+select,input,textarea{max-width:100%;min-width:0}
+.mb>*,.mb form>*,.grid2>*,.grid3>*,.ln>*,.sup>*,.sup *,label{min-width:0}
+.mb{overflow-x:hidden}
+.card,#rp>*,#dash>*{min-width:0}
 @media(max-width:899px){.ph .btn{white-space:normal;text-align:center}.ph>input,.ph>select{flex:1 1 100%;max-width:none!important}}
+/* Any screen: a table too wide for its space turns into cards, so every figure is visible without sideways scrolling */
+  table.stack thead{display:none}
+  table.stack,table.stack tbody{display:block;width:100%}
+  table.stack tr{display:block;border:1px solid var(--line);border-radius:12px;padding:.55rem .8rem;margin:0 0 .65rem;background:#fff}
+  table.stack tr.void{opacity:.75;background:#F8FAFC}
+  table.stack td,table.stack td.n{white-space:normal}
+  table.stack td{display:flow-root;padding:.32rem 0;border:0;text-align:right;overflow-wrap:anywhere}
+  table.stack td::before{content:attr(data-label);float:left;width:37%;margin-right:.6rem;text-align:left;font-size:.8rem;font-weight:600;color:var(--mute);line-height:1.35;padding-top:.1rem}
+  table.stack td[data-label=""]::before{display:none}
+  table.stack td:first-child{padding:0 0 .5rem;border-bottom:1px solid var(--line);margin-bottom:.25rem;text-align:left;font-size:1rem}
+  table.stack td:first-child::before{display:none}
+  table.stack td:empty{display:none}
+  table.stack td .row{justify-content:flex-end;flex-wrap:wrap}
+@media(max-width:899px){
+  .b{white-space:normal}
+  .ph>.btn{flex:1 1 calc(50% - .4rem)}
+  .ph>span.sp:empty{display:none}.ph>.sp:not(:empty){flex-basis:100%}
+  .card h2{font-size:1.1rem}
+  .alerts{display:grid;gap:.5rem}.alerts .alert{width:100%}
+  .tks{grid-template-columns:1fr}
+  .mb .btn{white-space:normal;text-align:center;height:auto}
+  .flow li span{font-size:.85rem}.flow li span strong{display:inline}.flow li span strong::after{content:" · "}
+  .grid2{grid-template-columns:1fr}
+  .sum .big span:last-child{font-size:1.3rem}
+}
+@media(max-width:380px){.kpi{padding:.8rem .9rem}.kpi b{font-size:1.15rem}.top h1{font-size:1.1rem}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 
 /* Printing */

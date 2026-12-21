@@ -324,6 +324,22 @@ function subToday() {
 }
 setInterval(() => { if (!S.started) return; if (S.todayU && S.todayKey !== ymd(new Date())) subToday(); if (S.page === "collect") paint(); }, 30000);
 
+// Phones: every table with headings becomes a stack of cards (each row a card, each cell "Heading: value"),
+// so nothing is cut off and nobody has to scroll sideways. Runs by itself whenever a table appears.
+function cardTables() {
+  $$("table:not(.fin):not(.mx)").forEach((t) => {
+    if (t.closest(".rc")) return; const H = [...t.querySelectorAll("thead th")].map((th) => th.textContent.trim()); if (!H.length) return;
+    t.classList.add("cards");
+    t.querySelectorAll("tbody tr").forEach((tr) => { [...tr.children].forEach((td, k) => { if (td.dataset.label === undefined) td.dataset.label = H[k] || ""; }); });
+    // Stack as cards only when the table does not fit its space (phones, tablets, narrow windows)
+    const box = t.parentElement; if (!box || !t.offsetParent) return;
+    t.classList.remove("stack"); if (t.scrollWidth > box.clientWidth + 2) t.classList.add("stack");
+  });
+}
+addEventListener("resize", () => { cancelAnimationFrame(ctRaf); ctRaf = requestAnimationFrame(() => { ctRaf = 0; cardTables(); }); });
+let ctRaf = 0;
+new MutationObserver(() => { if (!ctRaf) ctRaf = requestAnimationFrame(() => { ctRaf = 0; cardTables(); }); }).observe(document.body, { childList: true, subtree: true });
+
 /* ---------- Auth screens ---------- */
 const VIEWS = ["v-load", "v-login", "v-join", "v-setup", "v-wait", "v-block"];
 function view(v, msg) {
