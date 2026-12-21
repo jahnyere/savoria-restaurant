@@ -506,7 +506,6 @@ const ICON = {
 const ico = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[k] || ""}</svg>`;
 function startApp() {
   $("#auth").hidden = true; $("#appv").hidden = false;
-  if (OWNER && /[?&]simday=1/.test(location.search) && !S.simLoaded) { S.simLoaded = true; import("./sim.js").then((m) => m.run()).catch(console.error); }
   $("#me-n").textContent = byName();
   $("#me-r").textContent = OWNER ? "Owner (admin)" : (roleOf(S.me.role)?.[1] || "Staff");
   let g = ""; $("#nav").innerHTML = PAGES.filter((p) => p[2]()).map((p) => { const h = p[4] !== g ? `<span class="grp">${esc(p[4])}</span>` : ""; g = p[4]; return h + `<a href="#${p[0]}" data-p="${p[0]}">${ico(p[0])}<span>${p[1]}</span></a>`; }).join("");
