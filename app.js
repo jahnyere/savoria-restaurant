@@ -128,6 +128,10 @@ const PLAB = { cash: "Cash", pos: "POS", transfer: "Transfer" };
 const CAT_ORDER = ["Rice", "Pasta", "Swallow & soups", "Proteins", "Sides & small chops", "Drinks"];
 const INV_CATS = ["Food stuff", "Protein", "Vegetables", "Oil", "Spices & seasoning", "Drinks", "Packaging", "Gas & others"];
 const UNITS = ["bag", "half bag", "paint", "derica", "mudu", "cup", "tablespoon", "teaspoon", "tin", "kg", "g", "litre", "jerrycan (25L)", "gallon", "bottle", "can", "crate", "carton", "pack", "sachet", "cube", "piece", "fish", "tuber", "bunch", "finger", "basket", "bundle", "nylon", "heap", "head", "tray", "bucket", "cylinder (12.5kg)", "wrap"];
+// How the customer takes the order (like Chicken Republic / Sweet Sensation: pay first, then eat in, take away or deliver)
+const OTYPES = [["eatin", "Eat in"], ["takeaway", "Takeaway"], ["delivery", "Delivery"]];
+const OTN = Object.fromEntries(OTYPES);
+const DELIV = ["Own rider", "Chowdeck", "Glovo", "Other"];
 const SELL_UNITS = ["plate", "piece", "portion", "wrap", "bowl", "cup", "bottle", "can", "pack", "fish", "platter", "glass"];
 const CONTAINERS = ["cooler", "pot", "tray", "bucket", "basin", "flask"];
 const EXP_CATS = ["Cooking gas", "Diesel / fuel", "Electricity", "Salaries & wages", "Rent", "Repairs & maintenance", "Transport & logistics", "Cleaning & toiletries", "Levies & taxes", "Bank & POS charges", "Other"];
@@ -312,6 +316,14 @@ function subRange() {
   paint();
 }
 
+// Today's orders (all branches the person can see): order numbers and the Waiting orders screen. Moves to the new day by itself.
+function subToday() {
+  const d = ymd(new Date()); if (S.todayKey === d && S.todayU) return;
+  S.todayU?.(); S.todayKey = d; S.today = S.today || [];
+  S.todayU = onSnapshot(query(col("orders"), where("day", "==", d)), (s) => { S.today = rows(s); paint(); }, (e) => console.error("today", e));
+}
+setInterval(() => { if (!S.started) return; if (S.todayU && S.todayKey !== ymd(new Date())) subToday(); if (S.page === "collect") paint(); }, 30000);
+
 /* ---------- Auth screens ---------- */
 const VIEWS = ["v-load", "v-login", "v-join", "v-setup", "v-wait", "v-block"];
 function view(v, msg) {
@@ -410,7 +422,7 @@ $("#v-setup").onsubmit = async (e) => {
   b.disabled = false;
 };
 
-function stopAll() { lowSeen = null; S.permKey = ""; S.till = null; S.debts = []; S.subs.forEach((u) => u()); S.rsubs.forEach((u) => u()); S.subs = []; S.rsubs = []; S.gsubs = false; S.started = false; S.built.clear(); }
+function stopAll() { S.todayU?.(); S.todayU = null; S.todayKey = ""; S.today = []; lowSeen = null; S.permKey = ""; S.till = null; S.debts = []; S.subs.forEach((u) => u()); S.rsubs.forEach((u) => u()); S.subs = []; S.rsubs = []; S.gsubs = false; S.started = false; S.built.clear(); }
 
 onAuthStateChanged(auth, async (u) => {
   stopAll(); S.u = u; S.me = null; OWNER = false; CAN = {};
@@ -450,6 +462,7 @@ onAuthStateChanged(auth, async (u) => {
 const PAGES = [
   ["dashboard", "Dashboard", () => can("dashboard"), true, "Overview"],
   ["sales", "Sales", () => can("sales"), false, "Front of house"],
+  ["collect", "Waiting orders", () => can("sales") || can("counter"), false, "Front of house"],
   ["orders", "Sales history", () => can("orders") || can("void"), true, "Front of house"],
   ["kitchen", "Kitchen", () => can("kitchen") || can("counter") || can("writeoff"), true, "Back of house"],
   ["inventory", "Inventory", () => can("inventory") || can("purchases") || can("kitchen") || can("moves"), true, "Back of house"],
@@ -463,6 +476,7 @@ const PAGES = [
 const ICON = {
   dashboard: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   sales: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+  collect: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/>',
   orders: '<path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-1 .7-3-2-3 2-3-2-3 2-3-2z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   kitchen: '<path d="M6 13.9A4 4 0 0 1 8 6a5 5 0 0 1 8 0 4 4 0 0 1 2 7.9V21H6z"/><path d="M6 17h12"/>',
   inventory: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
@@ -485,6 +499,7 @@ function startApp() {
     S.subs.push(onSnapshot(col("menu"), (s) => { S.menuRaw = rows(s).sort((a, b) => catSort(a.cat || "", b.cat || "") || a.name.localeCompare(b.name)); S.menu = S.menuRaw.map(menuView); paint(); }, console.error));
     S.subs.push(onSnapshot(col("inventory"), (s) => { S.invAll = rows(s).sort((a, b) => a.name.localeCompare(b.name)); S.inv = S.invAll.filter(inBr); lowCheck(); paint(); }, console.error));
     if (can("debts") || can("purchases") || can("dashboard") || can("reports")) S.subs.push(onSnapshot(query(col("debts"), orderBy("at", "desc"), limit(800)), (s) => { S.raw.debts = rows(s).sort((a, b) => a.at - b.at); S.debts = S.raw.debts.filter(inBr); paint(); }, console.error));
+    if (can("sales") || can("counter")) subToday();
     if (can("payfix")) S.subs.push(onSnapshot(query(col("tills"), where("status", "==", "open")), (s) => { S.tillsAll = rows(s); paint(); }, console.error));
     if (can("sales")) S.subs.push(onSnapshot(query(col("tills"), where("by", "==", S.u.uid), where("status", "==", "open")), (s) => { S.myTills = rows(s); S.till = S.myTills.find((t) => (t.branch || "main") === curB()) || null; paint(); }, console.error));
     if (OWNER) {
@@ -644,7 +659,8 @@ function payBadge(o) {
   if (o.status === "void") return '<span class="b grey">Cancelled</span>';
   return `<span class="b ok">Paid · ${esc(o.method || "")}</span>`;
 }
-const itemsText = (o) => (o.items || []).map((i) => `${i.qty} × ${i.name}`).join(", ");
+const itemsText = (o) => (o.items || []).map((i) => `${i.qty} × ${i.name}`).join(", ") + (o.packs ? `, ${o.packs} × pack` : "") + (o.delivFee ? ", delivery" : "");
+const typeBadge = (o) => `<span class="b ${o.type === "delivery" ? "warn" : o.type === "takeaway" ? "info" : "grey"}">${o.ticket ? "No. " + esc(o.ticket) + " · " : ""}${OTN[o.type || "eatin"]}${o.delivBy ? " · " + esc(o.delivBy) : ""}${o.customer ? " · " + esc(o.customer) : ""}</span>`;
 function csv(rowsA, name) {
   const q = (v) => { let s = String(v ?? ""); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const a = document.createElement("a");
@@ -677,9 +693,12 @@ function showReceipt(o, copy) {
   const st = o.status === "void" ? "CANCELLED" : (o.balance || 0) <= 0 ? "PAID" : (o.paid || 0) > 0 ? "PART PAID" : "NOT PAID";
   const P = S.set || {};
   $("#rc").innerHTML = `<div class="rh"><b>${esc((P.name || "Savoria").toUpperCase())}</b>${P.address ? `<div class="mute">${esc(P.address)}</div>` : ""}${P.phone ? `<div class="mute">${esc(P.phone)}</div>` : ""}</div>
-    ${copy ? `<p class="copy">COPY · reprinted ${esc(fDT(new Date()))} by ${esc(byName())}</p>` : ""}<div>Receipt <b>${esc(o.no)}</b><br>${esc(fDT(o.at))}<br>Served by: ${esc(o.byName || "")}${o.note ? "<br>" + esc(o.note) : ""}${o.customer ? "<br>Customer: " + esc(o.customer) + (o.phone ? " · " + esc(o.phone) : "") : ""}</div>
+    ${copy ? `<p class="copy">COPY · reprinted ${esc(fDT(new Date()))} by ${esc(byName())}</p>` : ""}
+    ${o.ticket ? `<div class="tk"><span>ORDER</span><b>${esc(o.ticket)}</b><span>${esc((OTN[o.type] || "Eat in").toUpperCase())}${o.delivBy ? " · " + esc(o.delivBy) : ""}</span></div>` : ""}<div>Receipt <b>${esc(o.no)}</b><br>${esc(fDT(o.at))}<br>Served by: ${esc(o.byName || "")}${o.note ? "<br>" + esc(o.note) : ""}${o.customer ? "<br>Customer: " + esc(o.customer) : ""}${o.phone ? "<br>Phone: " + esc(o.phone) : ""}${o.address ? "<br>Deliver to: " + esc(o.address) : ""}</div>
     <table><thead><tr><th>Item</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>
-    ${(o.items || []).map((i) => `<tr><td>${esc(i.name)}${i.promo ? `<br><small>${esc(i.promo)} (normally ${money(i.std)})</small>` : ""}</td><td class="n">${i.qty}</td><td class="n">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join("")}</tbody></table>
+    ${(o.items || []).map((i) => `<tr><td>${esc(i.name)}${i.promo ? `<br><small>${esc(i.promo)} (normally ${money(i.std)})</small>` : ""}</td><td class="n">${i.qty}</td><td class="n">${money(i.price)}</td><td class="n">${money(i.qty * i.price)}</td></tr>`).join("")}
+    ${o.packs ? `<tr><td>Takeaway pack</td><td class="n">${o.packs}</td><td class="n">${money(o.packFee / o.packs)}</td><td class="n">${money(o.packFee)}</td></tr>` : ""}
+    ${o.delivFee ? `<tr><td>Delivery (${esc(o.delivBy || "")})</td><td class="n">1</td><td class="n">${money(o.delivFee)}</td><td class="n">${money(o.delivFee)}</td></tr>` : ""}</tbody></table>
     <div class="tot"><span>Total</span><span>${money(o.total)}</span></div>
     <div class="pl">${["cash", "pos", "transfer"].filter((k) => o.pay?.[k] > 0).map((k) => `<div><span>${PLAB[k]}${k === "cash" && o.change ? " (received " + money(o.tendered) + ")" : ""}</span><span>${money(o.pay[k])}</span></div>`).join("")}
     ${o.change ? `<div><span>Change given</span><span>${money(o.change)}</span></div>` : ""}
@@ -692,7 +711,7 @@ function showReceipt(o, copy) {
 }
 $$("#d-rcpt [data-x]").forEach((b) => (b.onclick = () => $("#d-rcpt").close()));
 $("#rc-print").onclick = () => { document.body.classList.add("p-rc"); window.print(); };
-addEventListener("afterprint", () => document.body.classList.remove("p-rc", "p-rp"));
+addEventListener("afterprint", () => document.body.classList.remove("p-rc", "p-rp", "p-eod"));
 
 /* =====================================================================
    DASHBOARD
@@ -719,7 +738,9 @@ RENDER.dashboard = () => {
   const ex = sum(S.exp, (x) => x.amount), pu = sum(S.pur, (x) => x.total);
   const low = S.inv.filter(isLow), voids = S.orders.filter((o) => o.status === "void");
   const counter = cooked().filter((m) => (m.posQty || 0) > 0 || (m.kitchenQty || 0) > 0);
+  const slow = curB() ? waitList().filter((o) => mins(o.at) >= 15) : [];
   const al = [
+    slow.length && `<a class="alert" href="#collect">${slow.length} paid order${slow.length > 1 ? "s have" : " has"} waited 15 minutes or more</a>`,
     S.inv.some((i) => perishIssues(i).length) && `<a class="alert" href="#inventory" data-chk>${S.inv.filter((i) => perishIssues(i).length).length} perishable item${S.inv.filter((i) => perishIssues(i).length).length > 1 ? "s need" : " needs"} checking (fresh meat or fish)</a>`,
     low.length && `<a class="alert" href="#inventory" data-low>${low.length} item${low.length > 1 ? "s" : ""} low or finished</a>`,
     goodsDebts().length && `<a class="alert" href="#purchases">${goodsDebts().length} paid deliver${goodsDebts().length > 1 ? "ies are" : "y is"} still owed by suppliers</a>`,
@@ -732,6 +753,7 @@ RENDER.dashboard = () => {
   <div class="alerts">${al.length ? al.join("") : '<span class="alert good">Nothing needs attention right now</span>'}</div>
   <div class="kpis">
     ${kpi("Sales", money(s), n ? `${n} sale${n > 1 ? "s" : ""} · average ${money(s / n)}` : "No sales yet")}
+    ${n ? kpi("Eat in · Takeaway · Delivery", OTYPES.map(([k]) => O.filter((o) => (o.type || "eatin") === k).length).join(" · "), OTYPES.map(([k, l]) => `${l} ${money(sum(O.filter((o) => (o.type || "eatin") === k), (o) => o.total))}`).join(" · ")) : ""}
     ${kpi("Money received", money(got), `Cash ${money(M.cash)} · POS ${money(M.pos)} · Transfer ${money(M.transfer)}`)}
     ${kpi("Expenses", money(ex), S.exp.length + " recorded")}
     ${kpi("Purchases", money(pu), S.pur.length + " recorded")}
@@ -740,7 +762,7 @@ RENDER.dashboard = () => {
   </div>
   <div class="cols">
     <div class="card"><h2>Latest sales</h2><div class="tw">${S.orders.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th></tr></thead><tbody>
-      ${S.orders.slice(0, 10).map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fTime(o.at)} · ${esc(o.byName || "")}${esc(brTag(o))}</small></td><td>${esc(itemsText(o))}</td><td class="n">${money(o.total)}</td><td>${payBadge(o)}</td></tr>`).join("")}
+      ${S.orders.slice(0, 10).map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fTime(o.at)} · ${esc(o.byName || "")}${esc(brTag(o))}</small><br>${typeBadge(o)}</td><td>${esc(itemsText(o))}</td><td class="n">${money(o.total)}</td><td>${payBadge(o)}</td></tr>`).join("")}
       </tbody></table>` : empty("No sales in this period.")}</div></div>
     <div style="display:grid;gap:1.5rem;align-content:start">
       <div class="card"><h2>Low or finished stock</h2>${low.length ? `<table><tbody>${low.slice(0, 8).map((i) => `<tr><td>${esc(i.name + brTag(i))}</td><td class="n"><span class="b ${(+i.qty || 0) <= 0 ? "bad" : "warn"}">${esc((+i.qty || 0) <= 0 ? "Finished" : fq(i, i.qty))}</span></td></tr>`).join("")}</tbody></table>${low.length > 8 ? `<p class="mute" style="margin-top:.6rem"><a href="#inventory">See all ${low.length}</a></p>` : ""}` : empty("Everything is above its alert level.")}</div>
@@ -763,8 +785,14 @@ SHELL.sales = () => {
     const t = e.target.closest("button"); if (!t) return;
     if (t.dataset.inc) addCart(t.dataset.inc, 1);
     else if (t.dataset.dec) addCart(t.dataset.dec, -1);
-    else if (t.dataset.del) { S.cart.delete(t.dataset.del); RENDER.sales(); }
-    else if (t.id === "c-clear") { if (S.cart.size && confirm("Clear this order?")) { S.cart.clear(); RENDER.sales(); } }
+    else if (t.dataset.del) { S.cart.delete(t.dataset.del); S.packs = null; RENDER.sales(); }
+    else if (t.dataset.ot) { S.otype = t.dataset.ot; S.packs = null; RENDER.sales(); $(`#cart [data-ot=${t.dataset.ot}]`)?.focus(); }
+    else if (t.dataset.pk) { S.packs = Math.max(0, bill().packs + +t.dataset.pk); RENDER.sales(); $(`#cart [data-pk="${t.dataset.pk}"]`)?.focus(); }
+    else if (t.dataset.dby) { S.dby = t.dataset.dby; S.dfee = null; RENDER.sales(); $(`#cart [data-dby="${t.dataset.dby}"]`)?.focus(); }
+    else if (t.id === "c-df") modal({ title: "Delivery fee", submit: "Use this fee",
+      body: `<label>Delivery fee the customer pays (₦)<input name="v" type="number" min="0" step="50" value="${bill().deliv}"></label><p class="hint">Type 0 if the delivery app (Chowdeck, Glovo) collects the fee itself.</p>`,
+      onSubmit: (f) => { S.dfee = Math.max(0, Math.round(num(f.v.value))); RENDER.sales(); } });
+    else if (t.id === "c-clear") { if (S.cart.size && confirm("Clear this order?")) { resetOrder(); RENDER.sales(); } }
     else if (t.id === "c-close") $("#cart").classList.remove("open");
     else if (t.id === "c-pay") charge();
   };
@@ -775,11 +803,27 @@ function addCart(id, d) {
   if (d > 0 && blocking() && q > avail(m)) {
     return toast(m.kind === "cooked" ? `Only ${avail(m)} ${m.unit || "plate"}(s) of ${m.name} at the counter. Ask the kitchen to move more.` : `Only ${avail(m)} ${m.name} left in store.`, true);
   }
-  q <= 0 ? S.cart.delete(id) : S.cart.set(id, q);
+  q <= 0 ? S.cart.delete(id) : S.cart.set(id, q); S.packs = null;
   RENDER.sales();
 }
 const cartLines = () => [...S.cart].map(([id, qty]) => ({ m: menuItem(id), qty })).filter((x) => x.m);
 const cartTotal = () => sum(cartLines(), (x) => x.qty * (+x.m.sell || 0));
+// Takeaway pack stock item: the one chosen in settings, else an item called "Takeaway packs"
+const packItem = (b = curB()) => { const id = S.set?.packInv; let i = id ? inv(id, b) : null;
+  return i || S.invAll.find((x) => (x.branch || "main") === b && x.active !== false && /takeaway pack/i.test(x.name)) || null; };
+// One pack per plate of cooked food (pieces of chicken or fish go in the same pack); at least one if any cooked food
+const autoPacks = () => { const C = cartLines().filter((x) => x.m.kind === "cooked"); return sum(C.filter((x) => !/piece|fish/.test(x.m.unit || "plate")), (x) => x.qty) || (C.length ? 1 : 0); };
+// The full bill: food + takeaway packs + delivery fee
+function bill() {
+  const CL = cartLines(), food = Math.round(cartTotal()), t = S.otype || "eatin", away = t !== "eatin";
+  const packs = away ? Math.max(0, S.packs ?? autoPacks()) : 0, pp = Math.round(+S.set?.packPrice || 0), packFee = packs * pp;
+  const dby = S.dby || DELIV[0], deliv = t === "delivery" ? Math.max(0, Math.round(S.dfee ?? (dby === "Own rider" ? +S.set?.delivFee || 0 : 0))) : 0;
+  return { CL, food, t, packs, pp, packFee, dby, deliv, total: food + packFee + deliv };
+}
+const resetOrder = () => { S.cart.clear(); S.otype = "eatin"; S.packs = null; S.dby = null; S.dfee = null; };
+// Today's order numbers restart at 1 each morning, per branch
+const nextTicket = () => 1 + Math.max(0, ...(S.today || []).filter((o) => (o.branch || "main") === curB()).map((o) => +o.ticket || 0));
+const tNo = (o) => (o.ticket ? "No. " + o.ticket : o.no);
 RENDER.sales = () => {
   $("#p-sales .pos").hidden = !curB(); $("#br-need") && ($("#br-need").hidden = !!curB());
   if (!curB()) { if (!$("#br-need")) $("#p-sales").insertAdjacentHTML("afterbegin", '<div class="card" id="br-need"><h2>Choose a branch</h2><p class="mute">Sales are recorded per branch. Pick the branch at the top of the page to start selling.</p></div>'); $("#tillbar").hidden = true; return; }
@@ -796,15 +840,20 @@ RENDER.sales = () => {
       <span class="fn">${esc(m.name)}</span><span class="fp">${money(m.sell)} <small>/ ${esc(m.unit || "plate")}</small></span>${m.promoOn ? `<span class="promo"><s>${money(m.price)}</s> ${esc(m.promoOn.label || "Special price")} to ${esc(fDate(atYmd(m.promoOn.to)))}</span>` : ""}
       ${at ? `<span class="fa${a <= 5 ? " low" : ""}">${at}</span>` : ""}${inC ? `<span class="q">${inC}</span>` : ""}</button>`;
   }).join("") : empty(S.q ? "No food or drink matches that search." : "No items in this category.");
-  const CL = cartLines(), tot = cartTotal(), cnt = sum(CL, (x) => x.qty);
+  const B = bill(), CL = B.CL, tot = B.total, cnt = sum(CL, (x) => x.qty);
   $("#cart").innerHTML = `<div class="ch"><h2>Current order</h2><span class="row"><button type="button" class="lnk" id="c-clear"${CL.length ? "" : " hidden"}>Clear</button><button type="button" class="x cartx" id="c-close" aria-label="Close order">×</button></span></div>
+    <div class="otype" role="group" aria-label="How the customer takes the order">${OTYPES.map(([k, n]) => `<button type="button" data-ot="${k}" aria-pressed="${k === B.t}">${n}</button>`).join("")}</div>
     <div class="cl">${CL.length ? CL.map(({ m, qty }) => `<div class="cline"><div><div class="nm">${esc(m.name)}</div><div class="pr">${money(m.sell)} per ${esc(m.unit || "plate")}${m.promoOn ? ` · <span class="promo-t">${esc(m.promoOn.label || "Special price")}</span>` : ""}</div></div>
       <div class="lt">${money(qty * m.sell)}</div>
       <div class="qty"><button type="button" data-dec="${m.id}" aria-label="One less ${esc(m.name)}">−</button><span aria-live="polite">${qty}</span><button type="button" data-inc="${m.id}" aria-label="One more ${esc(m.name)}">+</button></div>
       <div style="text-align:right"><button type="button" class="lnk" data-del="${m.id}">Remove</button></div></div>`).join("") : empty("Tap a food or drink to add it.")}</div>
-    <div class="cf"><div class="total"><span>${cnt} item${cnt === 1 ? "" : "s"}</span><b>${money(tot)}</b></div>
+    ${CL.length && B.t !== "eatin" ? `<div class="cx">
+      <div class="cxl"><span>Takeaway packs${B.pp ? ` <small class="mute">${money(B.pp)} each</small>` : ""}</span><span class="qty"><button type="button" data-pk="-1" aria-label="One less pack">−</button><span aria-live="polite">${B.packs}</span><button type="button" data-pk="1" aria-label="One more pack">+</button></span><b>${B.pp ? money(B.packFee) : "Free"}</b></div>
+      ${B.t === "delivery" ? `<div class="cxl"><span>Delivered by</span><span class="chips sm" role="group" aria-label="Delivered by">${DELIV.map((d) => `<button type="button" class="chip" data-dby="${esc(d)}" aria-pressed="${d === B.dby}">${esc(d)}</button>`).join("")}</span></div>
+      <div class="cxl"><span>Delivery fee</span><button type="button" class="lnk" id="c-df">Change</button><b>${money(B.deliv)}</b></div>` : ""}</div>` : ""}
+    <div class="cf">${B.packFee || B.deliv ? `<div class="mute" style="display:flex;justify-content:space-between;font-size:.9rem"><span>Food and drinks</span><span>${money(B.food)}</span></div>` : ""}<div class="total"><span>${cnt} item${cnt === 1 ? "" : "s"} · ${OTN[B.t]}</span><b>${money(tot)}</b></div>
     <button type="button" class="btn block" id="c-pay"${CL.length ? "" : " disabled"} style="min-height:52px;font-size:1.05rem">Take payment · ${money(tot)}</button></div>`;
-  $("#cartbar").textContent = CL.length ? `View order · ${cnt} item${cnt === 1 ? "" : "s"} · ${money(tot)}` : "Order is empty";
+  $("#cartbar").textContent = CL.length ? `View order · ${OTN[B.t]} · ${cnt} item${cnt === 1 ? "" : "s"} · ${money(tot)}` : "Order is empty";
   $("#cartbar").hidden = !CL.length;
   tillBar();
   $("#c-close").hidden = innerWidth > 1100;
@@ -867,12 +916,14 @@ async function closeTill(t0) {
 
 function charge() {
   if (!needBr()) return;
-  const CL = cartLines(), total = Math.round(cartTotal()); if (!CL.length) return;
+  const B = bill(), CL = B.CL, total = B.total; if (!CL.length) return;
   if (!S.till) return toast("Open your till first (button above the menu).", true);
+  const ticket = nextTicket(), app = B.t === "delivery" && B.dby !== "Own rider";
   $("#cart").classList.remove("open");
   modal({
     title: "Take payment", submit: "Complete sale", wide: true,
-    body: `<div class="sum"><div class="big"><span>Amount to pay</span><span>${money(total)}</span></div><div class="mute">${esc(CL.map((x) => x.qty + " × " + x.m.name).join(", "))}</div></div>
+    body: `<div class="sum"><div class="big"><span>Amount to pay</span><span>${money(total)}</span></div><div class="mute"><span class="b info">${OTN[B.t]} · Order No. ${ticket}</span> ${esc(CL.map((x) => x.qty + " × " + x.m.name).join(", "))}${B.packs ? ` · ${B.packs} takeaway pack${B.packs > 1 ? "s" : ""}${B.packFee ? " " + money(B.packFee) : ""}` : ""}${B.deliv ? ` · delivery ${money(B.deliv)}` : ""}</div></div>
+    ${app ? `<div class="note">${esc(B.dby)} order: if the app pays you later, choose <b>Transfer</b> and type the app's order number as the reference.</div>` : ""}
     <fieldset style="border:0;display:grid;gap:.5rem"><legend style="font-weight:600;margin-bottom:.5rem">How is the customer paying?</legend>
       <div class="methods">${METHODS.map((m, i) => `<label><input type="radio" name="method" value="${m[0]}"${i === 0 ? " checked" : ""}><span>${m[1]}</span></label>`).join("")}</div></fieldset>
     <div class="grid2">
@@ -881,7 +932,9 @@ function charge() {
       <label data-f="transfer">Transfer amount (₦)<input name="transfer" type="number" min="0" step="1" inputmode="numeric"></label>
     </div>
     <div class="grid2"><label data-f="ref">Transfer or POS reference <span class="hint">(optional)</span><input name="ref" maxlength="40"></label>
-      <label>Table or note <span class="hint">(optional)</span><input name="note" maxlength="80" placeholder="e.g. Table 4"></label></div>
+      <label>Customer's name <span class="hint">(optional, called out when the food is ready)</span><input name="cn" maxlength="40" placeholder="e.g. Chioma"></label></div>
+    ${B.t === "delivery" ? `<div class="grid2"><label>Customer's phone${B.dby === "Own rider" ? "" : ' <span class="hint">(optional)</span>'}<input name="ph" type="tel" maxlength="20" inputmode="tel"></label><label>Delivery address${B.dby === "Own rider" ? "" : ' <span class="hint">(optional)</span>'}<input name="ad" maxlength="120"></label></div>` : ""}
+    <label>Note <span class="hint">(optional, e.g. no pepper, Table 4)</span><input name="note" maxlength="80"></label>
     <div class="sum" id="psum" aria-live="polite"></div>`,
     onOpen: (f) => {
       const fields = ["cash", "pos", "transfer"];
@@ -913,6 +966,7 @@ function charge() {
       const c = f._calc(), m = METHODS.find((x) => x[0] === f.method.value);
       if (c.non > total) fail("POS + transfer is more than the bill.");
       if (c.short > 0) fail(`The customer has paid ${money(c.paid)}. ${money(c.short)} is still to pay. Savoria does not sell on credit.`);
+      if (B.t === "delivery" && B.dby === "Own rider" && (!f.ph.value.trim() || !f.ad.value.trim())) fail("Type the customer's phone and delivery address for the rider.");
       for (const { m: it, qty } of cartLines()) if (blocking() && qty > avail(it)) fail(`Only ${avail(it)} of ${it.name} available now. Reduce the order.`);
       const now = new Date(), no = "SV" + ymd(now).slice(2).replace(/-/g, "") + "-" + hhmm(now) + "-" + Math.random().toString(36).slice(2, 5).toUpperCase();
       const bt = writeBatch(db), ref = doc(col("orders"));
@@ -926,11 +980,18 @@ function charge() {
         }
         return line;
       });
-      const o = { no, items, total, pay: { cash: c.cashKept, pos: c.pos, transfer: c.transfer }, tendered: c.cash, change: c.change, paid: total, balance: 0,
-        method: m[1], ref: f.ref.value.trim(), note: f.note.value.trim(), status: "done", day: ymd(now), tillId: S.till?.id || "", ...stamp0() };
+      // Takeaway packs come out of the pack stock, so packs are accounted for like everything else
+      let packCost = 0, packTook = null, packId = "";
+      const pi = B.packs ? packItem() : null;
+      if (pi) { const t = takeOut(pi, B.packs); bt.update(doc(db, "inventory", pi.id), t.upd); packTook = t.took; packId = pi.id; packCost = Math.round(B.packs * costUse(pi)); }
+      const o = { no, ticket, type: B.t, items, food: B.food, total, pay: { cash: c.cashKept, pos: c.pos, transfer: c.transfer }, tendered: c.cash, change: c.change, paid: total, balance: 0,
+        method: m[1], ref: f.ref.value.trim(), note: f.note.value.trim(), customer: f.cn.value.trim(), status: "done", day: ymd(now), tillId: S.till?.id || "",
+        served: S.set?.handover === false, ...stamp0() };
+      if (B.packs) Object.assign(o, { packs: B.packs, packFee: B.packFee, packCost, packId, packTook });
+      if (B.t === "delivery") Object.assign(o, { delivBy: B.dby, delivFee: B.deliv, phone: f.ph.value.trim(), address: f.ad.value.trim() });
       bt.set(ref, o);
       await commit(bt);
-      S.cart.clear(); RENDER.sales();
+      resetOrder(); RENDER.sales();
       $("#dlg").close(); showReceipt({ ...o, id: ref.id, at: now });
       return false;
     }
@@ -938,36 +999,100 @@ function charge() {
 }
 
 /* =====================================================================
+   WAITING ORDERS: paid orders waiting to be handed over (counter screen + TV screen for customers)
+   Paid → "Ready, call" (number shown and called out) → "Collected" (customer has the food)
+   ===================================================================== */
+const mins = (a, b = new Date()) => Math.max(0, Math.round((b - a) / 60000));
+const waitList = () => (S.today || []).filter((o) => (o.branch || "main") === curB() && o.status === "done" && o.served === false).sort((a, b) => a.at - b.at);
+// Calls the number out loud through the device speaker (works even when stock voice alerts are off)
+const callOut = (o) => { if (!("speechSynthesis" in window)) return; try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(`Order number ${o.ticket}${o.customer ? ", " + o.customer : ""}. Your order is ready.`); u.lang = "en-GB"; u.rate = 0.9; speechSynthesis.speak(u); } catch (e) { } };
+SHELL.collect = () => {
+  $("#p-collect").innerHTML = `<div class="ph noprint"><p class="mute sp" style="margin:0">Paid orders waiting to be handed over. Press <b>Ready</b> when the food is packed or plated: the number is called out and shows on the customer screen. Press <b>Collected</b> when the customer has it.</p>
+    <button class="btn ghost" id="cl-tv">Customer screen (TV)</button></div>
+    <div class="cols"><div class="card"><h2>Being prepared <span class="b grey" id="cl-n1"></span></h2><div class="tks" id="cl-p"></div></div>
+    <div class="card"><h2>Ready, waiting for the customer <span class="b ok" id="cl-n2"></span></h2><div class="tks" id="cl-r"></div></div></div>
+    <div class="card"><h2>Collected today</h2><p class="mute" id="cl-s" style="margin:-.5rem 0 1rem"></p><div class="tw" id="cl-d"></div></div>`;
+  $("#p-collect").onclick = async (e) => {
+    const b = e.target.closest("[data-k]"); if (!b) return;
+    const o = (S.today || []).find((x) => x.id === b.dataset.id); if (!o) return;
+    if (b.dataset.k === "call") return callOut(o);
+    const upd = b.dataset.k === "ready" ? { ready: true, readyAt: serverTimestamp(), readyBy: S.u.uid } : { served: true, servedAt: serverTimestamp(), servedBy: S.u.uid, servedByName: byName() };
+    b.disabled = true; const bt = writeBatch(db); bt.update(doc(db, "orders", o.id), upd);
+    try { await commit(bt); if (b.dataset.k === "ready") callOut(o); else toast(`Order No. ${o.ticket} collected`); }
+    catch (x) { b.disabled = false; toast(x.message, true); }
+  };
+  $("#cl-tv").onclick = tvOpen;
+};
+const tkCard = (o) => { const w = mins(o.at), late = w >= 15;
+  return `<article class="tk2${o.ready ? " rdy" : ""}" aria-label="Order number ${o.ticket}">
+    <div class="tkh"><b class="tkn">${esc(o.ticket || "?")}</b><span class="b ${o.type === "delivery" ? "warn" : o.type === "takeaway" ? "info" : "grey"}">${OTN[o.type || "eatin"]}${o.delivBy ? " · " + esc(o.delivBy) : ""}</span><span class="sp"></span><span class="b ${late ? "bad" : "grey"}">${w} min</span></div>
+    ${o.customer ? `<div class="tkc">${esc(o.customer)}</div>` : ""}
+    <ul>${(o.items || []).map((i) => `<li><b>${i.qty}</b> × ${esc(i.name)}</li>`).join("")}${o.packs ? `<li><b>${o.packs}</b> × takeaway pack</li>` : ""}</ul>
+    ${o.note ? `<div class="note" style="padding:.4rem .6rem">${esc(o.note)}</div>` : ""}${o.address ? `<small>Deliver to: ${esc(o.address)}${o.phone ? " · " + esc(o.phone) : ""}</small>` : ""}
+    <div class="row">${o.ready ? `<button class="btn ghost sm" data-k="call" data-id="${o.id}">Call again</button>` : `<button class="btn sm" data-k="ready" data-id="${o.id}">Ready · call No. ${esc(o.ticket)}</button>`}<button class="btn ${o.ready ? "" : "ghost "}sm" data-k="served" data-id="${o.id}">Collected</button></div></article>`; };
+RENDER.collect = () => {
+  if (!curB()) { $("#cl-p").innerHTML = empty("Choose a branch at the top of the page."); $("#cl-r").innerHTML = ""; $("#cl-d").innerHTML = ""; return; }
+  const W = waitList(), P = W.filter((o) => !o.ready), R = W.filter((o) => o.ready);
+  $("#cl-n1").textContent = P.length; $("#cl-n2").textContent = R.length;
+  $("#cl-p").innerHTML = P.length ? P.map(tkCard).join("") : empty("No orders being prepared.");
+  $("#cl-r").innerHTML = R.length ? R.map(tkCard).join("") : empty("No orders waiting for customers.");
+  const D = (S.today || []).filter((o) => (o.branch || "main") === curB() && o.status === "done" && o.served === true && o.servedAt).map((o) => ({ ...o, sv: toD(o.servedAt) })).sort((a, b) => b.sv - a.sv);
+  const avg = D.length ? Math.round(sum(D, (o) => mins(o.at, o.sv)) / D.length) : 0;
+  $("#cl-s").textContent = D.length ? `${D.length} order${D.length > 1 ? "s" : ""} handed over · average wait ${avg} min from payment to collection` : "";
+  $("#cl-d").innerHTML = D.length ? tbl(["Order", "Type", "Items", "Paid at", "Collected at", "#Wait", "Handed over by"], D.slice(0, 40).map((o) => [`<b>No. ${esc(o.ticket)}</b>${o.customer ? "<br><small>" + esc(o.customer) + "</small>" : ""}`, OTN[o.type || "eatin"], esc(itemsText(o)), fTime(o.at), fTime(o.sv), `${mins(o.at, o.sv)} min`, esc(o.servedByName || "")])) : empty("Nothing collected yet today.");
+  tvPaint();
+};
+// Customer screen: big numbers on a TV or a second screen facing the customers
+function tvOpen() {
+  if (!curB()) return toast("Choose a branch first.", true);
+  let tv = $("#tv"); if (!tv) { document.body.insertAdjacentHTML("beforeend", `<div id="tv" role="dialog" aria-modal="true" aria-label="Customer order screen" tabindex="-1"></div>`); tv = $("#tv"); }
+  tv.hidden = false; tvPaint(); tv.focus(); tv.requestFullscreen?.().catch(() => {});
+  tv.onkeydown = (e) => { if (e.key === "Escape") tvClose(); };
+  tv.onclick = (e) => { if (e.target.closest("#tv-x")) tvClose(); };
+}
+function tvClose() { const tv = $("#tv"); if (!tv) return; tv.hidden = true; if (document.fullscreenElement) document.exitFullscreen?.(); $("#cl-tv")?.focus(); }
+addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && $("#tv") && !$("#tv").hidden) tvClose(); });
+function tvPaint() {
+  const tv = $("#tv"); if (!tv || tv.hidden) return;
+  const W = waitList(), P = W.filter((o) => !o.ready), R = W.filter((o) => o.ready);
+  const nums = (L) => L.map((o) => `<span>${esc(o.ticket)}</span>`).join("") || '<em>None yet</em>';
+  tv.innerHTML = `<header><b>${esc(S.set?.name || "Savoria")}</b><button type="button" id="tv-x" class="btn ghost sm">Close (Esc)</button></header>
+    <div class="tvc"><section><h2>Preparing</h2><div class="tvn">${nums(P)}</div></section><section class="go"><h2>Ready · please collect</h2><div class="tvn">${nums(R)}</div></section></div>
+    <footer>Listen for your number. Show your receipt when you collect.</footer>`;
+}
+
+/* =====================================================================
    SALES HISTORY (every receipt; reprint, cancel, export)
    ===================================================================== */
 SHELL.orders = () => {
-  $("#p-orders").innerHTML = `<div class="ph"><input type="search" id="o-q" placeholder="Search receipt no., food or staff name" style="max-width:420px" aria-label="Search sales">
+  $("#p-orders").innerHTML = `<div class="ph"><input type="search" id="o-q" placeholder="Search receipt, order no., food, customer or staff" style="max-width:420px" aria-label="Search sales">
     <select id="o-f" style="width:auto" aria-label="Status"><option value="">All sales</option><option value="done">Completed</option><option value="void">Cancelled</option></select>
     <select id="o-m" style="width:auto" aria-label="Payment method"><option value="">All payment methods</option>${METHODS.map((m) => opt(m[1])).join("")}</select>
+    <select id="o-t" style="width:auto" aria-label="Order type"><option value="">Eat in, takeaway and delivery</option>${OTYPES.map(([k, n]) => opt(k, n)).join("")}</select>
     <span class="sp"></span><button class="btn ghost" id="o-x">Export to spreadsheet (CSV)</button></div>
     <p class="mute" id="o-s"></p><div class="card"><div class="tw" id="o-l"></div></div>`;
-  ["#o-q", "#o-f", "#o-m"].forEach((s) => ($(s).oninput = RENDER.orders));
+  ["#o-q", "#o-f", "#o-m", "#o-t"].forEach((s) => ($(s).oninput = RENDER.orders));
   $("#o-l").onclick = (e) => {
     const t = e.target.closest("button"); if (!t) return;
     const o = S.orders.find((x) => x.id === t.dataset.id); if (!o) return;
     if (t.dataset.a === "r") showReceipt(o, true); else if (t.dataset.a === "v") voidSale(o); else if (t.dataset.a === "p") payFixDlg(o);
   };
   $("#o-x").onclick = () => {
-    const r = [["Receipt", "Date", "Time (WAT)", "Served by", "Items", "Total", "Cash", "POS", "Transfer", "Method", "Reference", "Status", "Cancelled by", "Cancel reason"]];
-    oList().forEach((o) => r.push([o.no, ymd(o.at), fTime(o.at), o.byName, itemsText(o), o.total, o.pay?.cash || 0, o.pay?.pos || 0, o.pay?.transfer || 0, o.method || "", o.ref || "", o.status === "void" ? "Cancelled" : "Completed", o.voidByName || "", o.voidReason || ""]));
+    const r = [["Receipt", "Order no.", "Type", "Date", "Time (WAT)", "Served by", "Customer", "Items", "Packs", "Pack charge", "Delivered by", "Delivery fee", "Total", "Cash", "POS", "Transfer", "Method", "Reference", "Status", "Cancelled by", "Cancel reason"]];
+    oList().forEach((o) => r.push([o.no, o.ticket || "", OTN[o.type || "eatin"], ymd(o.at), fTime(o.at), o.byName, o.customer || "", itemsText(o), o.packs || 0, o.packFee || 0, o.delivBy || "", o.delivFee || 0, o.total, o.pay?.cash || 0, o.pay?.pos || 0, o.pay?.transfer || 0, o.method || "", o.ref || "", o.status === "void" ? "Cancelled" : "Completed", o.voidByName || "", o.voidReason || ""]));
     csv(r, `sales_${range().f}_to_${range().to}.csv`);
   };
 };
 function oList() {
-  const q = ($("#o-q")?.value || "").trim().toLowerCase(), f = $("#o-f")?.value, m = $("#o-m")?.value;
-  return S.orders.filter((o) => (!q || [o.no, o.byName, o.note, itemsText(o)].join(" ").toLowerCase().includes(q))
-    && (!m || o.method === m) && (!f || (f === "void" ? o.status === "void" : o.status !== "void")));
+  const q = ($("#o-q")?.value || "").trim().toLowerCase(), f = $("#o-f")?.value, m = $("#o-m")?.value, t = $("#o-t")?.value;
+  return S.orders.filter((o) => (!q || [o.no, o.ticket ? "no. " + o.ticket : "", o.byName, o.note, o.customer, itemsText(o)].join(" ").toLowerCase().includes(q))
+    && (!m || o.method === m) && (!t || (o.type || "eatin") === t) && (!f || (f === "void" ? o.status === "void" : o.status !== "void")));
 }
 RENDER.orders = () => {
   const L = oList(), ok = L.filter((o) => o.status !== "void");
   $("#o-s").textContent = `${range().txt} · ${L.length} sale${L.length === 1 ? "" : "s"} · ${money(sum(ok, (o) => o.total))} (cancelled sales left out of total)`;
   $("#o-l").innerHTML = L.length ? `<table><thead><tr><th>Receipt</th><th>Items</th><th class="n">Total</th><th>Payment</th><th>Served by</th><th></th></tr></thead><tbody>
-    ${L.map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fShort(o.at)}${o.note ? " · " + esc(o.note) : ""}</small></td><td>${esc(itemsText(o))}</td>
+    ${L.map((o) => `<tr class="${o.status === "void" ? "void" : ""}"><td><b>${esc(o.no)}</b><br><small>${fShort(o.at)}${o.note ? " · " + esc(o.note) : ""}</small><br>${typeBadge(o)}</td><td>${esc(itemsText(o))}</td>
     <td class="n">${money(o.total)}</td>
     <td>${payBadge(o)}<br><small>${esc(payText(o))}</small>${(o.fixes || []).length ? `<br><span class="b warn">Payment corrected</span><br><small>${(o.fixes || []).map((x) => `${esc(x.from)} → ${esc(x.to)} by ${esc(x.byName)} (${fShort(new Date(x.at))}): ${esc(x.reason)}`).join("<br>")}</small>` : ""}${o.status === "void" ? `<br><small>By ${esc(o.voidByName || "")}: ${esc(o.voidReason || "")}</small>` : ""}</td><td>${esc(o.byName || "")}</td>
     <td><div class="row"><button class="btn ghost sm" data-a="r" data-id="${o.id}">Receipt</button>${payFixOK(o) ? `<button class="btn ghost sm" data-a="p" data-id="${o.id}">Fix payment</button>` : ""}${o.status !== "void" && can("void") ? `<button class="btn danger sm" data-a="v" data-id="${o.id}">Cancel sale</button>` : ""}</div></td></tr>`).join("")}</tbody></table>` : empty("No sales match. Change the search or the date range.");
@@ -1012,7 +1137,7 @@ function payFixDlg(o) {
 function voidSale(o) {
   modal({
     title: "Cancel sale " + esc(o.no), submit: "Cancel this sale", danger: true,
-    body: `<div class="note warn">Cancelling puts the food back at the counter, the drinks back where they came from, and removes ${money(o.total)} from sales. It is recorded with your name and the time, and the owner can see it. Refund the customer the same way they paid.</div>
+    body: `<div class="note warn">Cancelling puts the food back at the counter, the drinks${o.packs ? " and takeaway packs" : ""} back where they came from, and removes ${money(o.total)} from sales. It is recorded with your name and the time, and the owner can see it. Refund the customer the same way they paid.</div>
       <p>${esc(itemsText(o))}</p>
       <label>Reason<select name="r"><option value="">Choose a reason</option><option>Customer changed their mind</option><option>Wrong item entered</option><option>Entered twice by mistake</option><option>Payment failed</option><option>Other</option></select></label>
       <label>Details<input name="d" maxlength="120" placeholder="Explain briefly"></label>`,
@@ -1029,6 +1154,7 @@ function voidSale(o) {
           bt.update(doc(db, "inventory", inv(m.invId, o.branch || "main").id), upd);
         }
       });
+      if (o.packId && o.packs && invExact(o.packId)) { const upd = { qty: increment(o.packs) }; OFFSTORE.forEach((l) => { if (o.packTook?.[l]) upd["cold." + l] = increment(o.packTook[l]); }); bt.update(doc(db, "inventory", o.packId), upd); }
       lg(bt, "Cancelled sale", `${o.no} · ${money(o.total)} · ${reason}`);
       await commit(bt); toast("Sale cancelled");
     }
@@ -1165,30 +1291,55 @@ function cookDlg() {
     }
   });
 }
+// Send several cooked foods from the kitchen to the counter in one go. Each line is a food; a summary shows what is going.
 function moveDlg() {
   if (!needBr()) return;
   const C = cooked().filter((m) => (m.kitchenQty || 0) > 0);
   if (!C.length) return toast("No cooked food is waiting in the kitchen. Record cooking first.", true);
+  const line = (mid) => `<div class="sup mvl"><div class="ckh"><b class="mvn"></b><button type="button" class="btn ghost sm mv-rm">Remove</button></div>
+    <div class="grid3"><label>Food<select name="m">${C.map((m) => opt(m.id, `${m.name} (${r2(m.kitchenQty)} in kitchen)`, m.id === mid)).join("")}</select></label>
+    <label><span class="mv-c">Containers</span><input name="c" type="number" min="0" step="0.25" inputmode="decimal"></label>
+    <label><span class="mv-u">Plates</span><input name="u" type="number" min="1" step="1" inputmode="numeric"></label></div><div class="hint mv-x" aria-live="polite"></div></div>`;
+  const read = (L) => { const m = menuItem(L.querySelector("[name=m]").value); return { m, c: num(L.querySelector("[name=c]").value) || 0, u: Math.round(num(L.querySelector("[name=u]").value)) }; };
   modal({
-    title: "Send food to counter", submit: "Send to counter",
-    body: `<label>Food<select name="m">${C.map((m) => opt(m.id, `${m.name} (${r2(m.kitchenQty)} in kitchen)`)).join("")}</select></label>
-      <div class="grid2"><label><span id="mv-c">Containers</span><input name="c" type="number" min="0" step="0.25"></label><label><span id="mv-u">Plates</span><input name="u" type="number" min="1" step="1" required></label></div>
-      <p class="hint">Type the containers and the plates fill in, or type the plates directly.</p>
-      <label>Received at the counter by<input name="r" maxlength="60" placeholder="Name of the person who received it" required></label>
-      <div class="note" id="mv-x"></div>`,
+    title: "Send food to counter", submit: "Send to counter", wide: true,
+    body: `<p class="hint" style="margin:0">Add every food going to the counter now. For each, type the containers (the plates fill in) or type the plates directly. Remove any line added by mistake before you send.</p>
+      <div id="mvs" style="display:grid;gap:.8rem">${line(C[0].id)}</div>
+      <div><button type="button" class="btn ghost" id="mv-a">+ Add another food</button></div>
+      <label>Received at the counter by<input name="r" maxlength="60" placeholder="Name of the person who received it"></label>
+      <div id="mv-s" aria-live="polite"></div>`,
     onOpen: (f) => {
-      const up = () => { const m = menuItem(f.m.value); $("#mv-c").textContent = `How many ${m.container || "cooler"}s`; $("#mv-u").textContent = `${m.unit || "plate"}s`.replace(/^./, (x) => x.toUpperCase()); $("#mv-x").textContent = `In kitchen: ${r2(m.kitchenQty)} · At counter: ${r2(m.posQty || 0)}`; };
-      f.m.onchange = () => { f.c.value = ""; f.u.value = ""; up(); };
-      f.c.oninput = () => { const m = menuItem(f.m.value); f.u.value = Math.round(num(f.c.value) * (+m.perC || 0)) || ""; };
-      up();
+      const box = $("#mvs");
+      const calc = () => {
+        const Ls = $$(".mvl", box), R = Ls.map(read), seen = {};
+        Ls.forEach((L, k) => { const x = R[k], dup = seen[x.m.id]; seen[x.m.id] = 1;
+          L.querySelector(".mvn").textContent = `Food ${k + 1}: ${x.m.name}`; L.querySelector(".mv-rm").hidden = Ls.length < 2;
+          L.querySelector(".mv-c").textContent = `How many ${x.m.container || "cooler"}s`; L.querySelector(".mv-u").textContent = `${x.m.unit || "plate"}s`.replace(/^./, (y) => y.toUpperCase());
+          L.classList.toggle("bad", !!dup || x.u > (x.m.kitchenQty || 0));
+          L.querySelector(".mv-x").innerHTML = dup ? `<b>${esc(x.m.name)}</b> is already listed above. Remove this line or choose another food.` : x.u > (x.m.kitchenQty || 0) ? `<b style="color:var(--bad)">Only ${r2(x.m.kitchenQty)} in the kitchen.</b>` : `In kitchen: ${r2(x.m.kitchenQty)} · At counter now: ${r2(x.m.posQty || 0)}`; });
+        const ok = R.filter((x) => x.u > 0);
+        const html = ok.length ? `<div class="card" style="padding:1rem"><h3 style="margin:0 0 .6rem">Going to the counter</h3>${tbl(["Food", "#Quantity", "#Value", "#Kitchen after", "#Counter after", ""], ok.map((x) => [esc(x.m.name), `${x.u} ${esc(x.m.unit || "plate")}s`, money(x.u * x.m.price), r2((x.m.kitchenQty || 0) - x.u), r2((x.m.posQty || 0) + x.u),
+          R.length > 1 ? `<button type="button" class="btn danger sm" data-mr="${R.indexOf(x)}" aria-label="Remove ${esc(x.m.name)}">Remove</button>` : ""]).concat([[`<b>Total (${ok.length} food${ok.length > 1 ? "s" : ""})</b>`, "", `<b>${money(sum(ok, (x) => x.u * x.m.price))}</b>`, "", "", ""]]))}</div>` : "";
+        if ($("#mv-s").dataset.h !== html) { $("#mv-s").innerHTML = html; $("#mv-s").dataset.h = html; }
+      };
+      box.addEventListener("change", (e) => { const L = e.target.closest(".mvl"); if (L && e.target.name === "m") { L.querySelector("[name=c]").value = ""; L.querySelector("[name=u]").value = ""; } calc(); });
+      box.addEventListener("input", (e) => { const L = e.target.closest(".mvl"); if (L && e.target.name === "c") { const m = menuItem(L.querySelector("[name=m]").value); L.querySelector("[name=u]").value = Math.round(num(e.target.value) * (+m.perC || 0)) || ""; } calc(); });
+      box.addEventListener("click", (e) => { if (e.target.closest(".mv-rm")) { e.target.closest(".mvl").remove(); calc(); } });
+      $("#mv-s").onclick = (e) => { const b = e.target.closest("[data-mr]"); if (!b) return; $$(".mvl", box)[+b.dataset.mr]?.remove(); calc(); toast("Line removed"); };
+      $("#mv-a").onclick = () => { const used = new Set($$(".mvl [name=m]", box).map((x) => x.value)), next = C.find((m) => !used.has(m.id));
+        if (!next) return toast("Every food in the kitchen is already listed.");
+        box.insertAdjacentHTML("beforeend", line(next.id)); calc(); box.lastElementChild.querySelector("[name=c]").focus(); };
+      calc();
     },
     onSubmit: async (f) => {
-      const m = menuItem(f.m.value), u = Math.round(num(f.u.value)), rc = f.r.value.trim();
-      if (!(u > 0)) fail("Enter how many were moved."); if (u > (m.kitchenQty || 0) + 1e-9) fail(`Only ${r2(m.kitchenQty)} in the kitchen.`); if (!rc) fail("Enter who received it at the counter.");
-      const bt = writeBatch(db);
-      bt.set(doc(col("transfers")), { menuId: m.id, name: m.name, units: u, unit: m.unit || "plate", containers: num(f.c.value) || 0, container: m.container || "cooler", value: Math.round(u * m.price), receiver: rc, ...stamp0() });
-      bt.update(doc(db, "menu", m.id), qUpd({ kit: -u, pos: u }));
-      await commit(bt); toast(`${u} ${m.unit || "plate"}s of ${m.name} now at the counter`);
+      const R = $$("#mvs .mvl", f).map(read), seen = {}, rc = f.r.value.trim();
+      const ok = R.filter((x) => x.u > 0); if (!ok.length) fail("Enter how many plates of at least one food are going to the counter.");
+      R.forEach((x) => { if (seen[x.m.id]) fail(`${x.m.name} is listed twice. Remove one line.`); seen[x.m.id] = 1; if (x.u > (x.m.kitchenQty || 0) + 1e-9) fail(`Only ${r2(x.m.kitchenQty)} ${x.m.name} in the kitchen.`); });
+      if (!rc) fail("Enter who received it at the counter.");
+      const bt = writeBatch(db), batch = doc(col("transfers")).id;
+      ok.forEach((x) => { bt.set(doc(col("transfers")), { menuId: x.m.id, name: x.m.name, units: x.u, unit: x.m.unit || "plate", containers: x.c, container: x.m.container || "cooler", value: Math.round(x.u * x.m.price), receiver: rc, batch, ...stamp0() });
+        bt.update(doc(db, "menu", x.m.id), qUpd({ kit: -x.u, pos: x.u })); });
+      await commit(bt); toast(ok.length > 1 ? `Sent to counter: ${ok.map((x) => `${x.u} ${x.m.name}`).join(", ")}` : `${ok[0].u} ${ok[0].m.unit || "plate"}s of ${ok[0].m.name} now at the counter`);
     }
   });
 }
@@ -1946,9 +2097,12 @@ RENDER.expenses = () => {
    FINANCIAL REPORTS
    ===================================================================== */
 SHELL.reports = () => {
-  $("#p-reports").innerHTML = `<div class="ph noprint"><p class="mute" id="rp-s"></p><span class="sp"></span><button class="btn ghost" id="rp-x">Export sales (CSV)</button><button class="btn" id="rp-p">Print or save as PDF</button></div><div id="rp" style="display:grid;gap:1.5rem"></div>`;
+  $("#p-reports").innerHTML = `<div class="ph noprint"><p class="mute" id="rp-s"></p><span class="sp"></span><button class="btn ghost" id="rp-e">End-of-day report</button><button class="btn ghost" id="rp-x">Export sales (CSV)</button><button class="btn" id="rp-p">Print or save as PDF</button></div><div id="rp" style="display:grid;gap:1.5rem"></div>`;
   $("#rp-p").onclick = () => { document.body.classList.add("p-rp"); window.print(); };
-  $("#rp").onclick = (e) => { const b = e.target.closest("[data-till]"); if (b) closeTill(S.tills.find((t) => t.id === b.dataset.till)); };
+  $("#rp-e").onclick = () => { const R = range();
+    if (R.f !== R.to) { $("#r-sel").value = "today"; $("#r-sel").dispatchEvent(new Event("change", { bubbles: true })); toast("Showing today's end-of-day report"); }
+    setTimeout(() => { $("#eod")?.scrollIntoView({ behavior: "smooth", block: "start" }); $("#eod h2")?.focus(); }, 300); };
+  $("#rp").onclick = (e) => { if (e.target.closest("#eod-p")) { document.body.classList.add("p-rp", "p-eod"); window.print(); return; } const b = e.target.closest("[data-till]"); if (b) closeTill(S.tills.find((t) => t.id === b.dataset.till)); };
   $("#rp-x").onclick = () => { if (!S.built.has("orders")) { SHELL.orders(); S.built.add("orders"); } $("#o-x").click(); };
 };
 const tbl = (head, rowsA, msg = "Nothing recorded in this period.") => rowsA.length ? `<div class="tw"><table><thead><tr>${head.map((h) => `<th${h.startsWith("#") ? ' class="n"' : ""}>${h.replace(/^#/, "")}</th>`).join("")}</tr></thead><tbody>${rowsA.map((r) => `<tr>${r.map((c, i) => `<td${head[i].startsWith("#") ? ' class="n"' : ""}>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : empty(msg);
@@ -1960,7 +2114,7 @@ RENDER.reports = () => {
   // Cost of each plate = ingredient cost of this period's cooking ÷ plates it gave (or the recipe cost if nothing was cooked in the period)
   const plateCost = (id) => { const P = S.prod.filter((p) => p.menuId === id), u = sum(P, (p) => p.units); if (u) return sum(P, (p) => p.cost) / u; const m = menuItem(id); return m && +m.perC ? recipeCost(m) / m.perC : 0; };
   const foodCost = sum(items.filter((i) => menuItem(i.id)?.kind === "cooked"), (i) => i.qty * plateCost(i.id));
-  const drinkCost = sum(items, (i) => i.cost || 0), cos = foodCost + drinkCost, gp = rev - cos;
+  const drinkCost = sum(items, (i) => i.cost || 0), packCost = sum(O, (o) => o.packCost || 0), cos = foodCost + drinkCost + packCost, gp = rev - cos;
   const cookedCost = sum(S.prod, (p) => p.cost), unsold = Math.max(0, cookedCost - sum(items.filter((i) => S.prod.some((p) => p.menuId === i.id)), (i) => i.qty * plateCost(i.id)));
   const expC = grp(S.exp, (x) => x.cat, (x) => x.amount), opex = sum(S.exp, (x) => x.amount), np = gp - opex;
   const wo = S.wo.filter((w) => w.kind !== "count"), miss = S.wo.filter((w) => w.kind === "count" && w.units > 0);
@@ -1976,13 +2130,13 @@ RENDER.reports = () => {
     const sd = sum(items.filter((i) => i.id === m.id), (i) => i.qty), w = sum(wo.filter((x) => x.menuId === m.id), (x) => x.units), ms = sum(S.wo.filter((x) => x.kind === "count" && x.menuId === m.id), (x) => x.units);
     return { m, ck, mv, sd, w, ms };
   }).filter((r) => r.ck || r.mv || r.sd || r.w || r.ms || r.m.posQty || r.m.kitchenQty);
-  $("#rp").innerHTML = `${brCompare()}
+  $("#rp").innerHTML = `${eodCard({ O, V, rev, recon, TC })}${brCompare()}
   <div class="kpis">${kpi("Revenue", money(rev), O.length + " sales")}${kpi("Gross profit", money(gp), "Margin " + pct(gp))}${kpi("Net profit", money(np), "Margin " + pct(np))}${kpi("Cash expected in till", money(MI.cash - MO.cash), "Cash in − cash paid out")}</div>
   <div class="cols">
     <div class="card"><h2>Income statement</h2><p class="mute" style="margin:-.5rem 0 1rem">${esc(range().txt)}</p>
       <table class="fin"><tbody>
         ${fl("<b>Revenue</b> (sales, cancelled sales left out)", rev, "tot")}
-        ${fl("Cost of food sold (cost per plate × plates sold)", -foodCost)}${fl("Drinks and packaged items sold, at cost", -drinkCost)}
+        ${fl("Cost of food sold (cost per plate × plates sold)", -foodCost)}${fl("Drinks and packaged items sold, at cost", -drinkCost)}${packCost ? fl("Takeaway packs used, at cost", -packCost) : ""}
         ${fl("<b>Gross profit</b> · " + pct(gp), gp, "tot")}
         ${expC.map(([k, v]) => fl(esc(k), -v)).join("") || fl('<span class="mute">No expenses</span>', "")}
         ${fl("Total operating expenses", -opex, "sub")}
@@ -2004,6 +2158,11 @@ RENDER.reports = () => {
       t.expected ? money(t.expected.cash + t.expected.pos + t.expected.transfer) : "", t.counted ? money(t.counted.cash + t.counted.pos + t.counted.transfer) : "", t.status === "open" ? "" : `<span class="b ${t.variance < 0 ? "bad" : t.variance > 0 ? "info" : "ok"}">${t.variance ? money(t.variance) : "Balanced"}</span>`, esc(t.note || "")]), "No tills opened in this period.")}</div>
   <div class="card"><h2>Food check: kitchen to counter to sales</h2><p class="mute" style="margin:-.5rem 0 1rem">For each cooked food: what was cooked, moved, sold and written off. "Missing" comes from counter counts.</p>
     ${tbl(["Food", "#Cooked", "#Moved to counter", "#Sold", "#Written off", "#Missing at count", "#Now in kitchen", "#Now at counter"], recon.map((r) => [esc(r.m.name), r2(r.ck), r2(r.mv), r2(r.sd), r2(r.w), r.ms > 0 ? `<span class="b bad">${r2(r.ms)}</span>` : r2(r.ms), r2(r.m.kitchenQty || 0), r2(r.m.posQty || 0)]))}</div>
+  <div class="card"><h2>Eat in, takeaway and delivery</h2><p class="mute" style="margin:-.5rem 0 1rem">How customers took their orders. Pack charges and delivery fees are part of revenue.</p>
+    ${tbl(["Order type", "#Orders", "#Food and drinks", "#Pack charges", "#Delivery fees", "#Total", "#Average order", "#Share"], OTYPES.map(([k, n]) => { const L = O.filter((o) => (o.type || "eatin") === k), t = sum(L, (o) => o.total);
+      return [n, L.length, money(sum(L, (o) => o.food ?? o.total)), money(sum(L, (o) => o.packFee || 0)), money(sum(L, (o) => o.delivFee || 0)), `<b>${money(t)}</b>`, L.length ? money(t / L.length) : "—", pct(t)]; }).filter((r) => r[1]))}
+    ${O.some((o) => o.delivBy) ? `<h3 style="margin:1.2rem 0 .6rem">Deliveries by</h3>${bars(grp(O.filter((o) => o.delivBy), (o) => o.delivBy, (o) => o.total))}` : ""}
+    ${(() => { const D = O.filter((o) => o.served && o.servedAt); if (!D.length) return ""; const w = D.map((o) => mins(o.at, toD(o.servedAt))); return `<p class="hint" style="margin-top:1rem">Waiting time from payment to collection: average <b>${Math.round(sum(w, (x) => x) / w.length)} min</b>, longest ${Math.max(...w)} min (${D.length} orders).</p>`; })()}</div>
   <div class="card"><h2>Sales by staff</h2>${tbl(["Staff", "#Sales", "#Total", "#Cash", "#POS", "#Transfer", "#Cancelled"], Object.entries(cashier).sort((a, b) => b[1].t - a[1].t).map(([k, c]) => [esc(k), c.n, money(c.t), money(c.cash), money(c.pos), money(c.transfer), c.v ? `<span class="b warn">${c.v}</span>` : 0]))}</div>
   <div class="cols"><div class="card"><h2>Best sellers (money)</h2>${bars(grp(items, (i) => i.name, (i) => i.qty * i.price))}</div><div class="card"><h2>Best sellers (quantity)</h2>${bars(grp(items, (i) => i.name, (i) => i.qty), (v) => v + " sold")}</div></div>
   <div class="cols"><div class="card"><h2>Sales by day</h2>${bars(grp(O, (o) => ymd(o.at), (o) => o.total).sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [fDate(atYmd(k)), v]), money, 62)}</div>
@@ -2012,6 +2171,27 @@ RENDER.reports = () => {
   <div class="card"><h2>Food written off or missing</h2>${tbl(["Time", "Food", "#Quantity", "#Value", "Reason", "By"], S.wo.filter((w) => w.units > 0).map((w) => [fShort(w.at), esc(w.name), r2(w.units), money(w.value), esc(w.reason), esc(w.byName)]), "None.")}</div>
   <div class="card"><h2>Inventory count changes</h2>${tbl(["Time", "Item", "Before", "After", "#Value", "Reason", "By"], S.adj.map((a) => { const i = inv(a.invId) || { unit: a.useUnit, per: 1 }; return [fShort(a.at), esc(a.name), esc(fq(i, a.before)), esc(fq(i, a.after)), `<span class="b ${a.diff < 0 ? "bad" : "info"}">${money(a.value)}</span>`, esc(a.reason), esc(a.byName)]; }), "No count changes.")}</div>`;
 };
+
+// End-of-day summary: one page to close the day, shown when the date range is a single day
+function eodCard({ O, V, rev, recon, TC }) {
+  const R = range(); if (R.f !== R.to) return "";
+  const P = { cash: 0, pos: 0, transfer: 0 }; O.forEach((o) => ["cash", "pos", "transfer"].forEach((k) => (P[k] += +o.pay?.[k] || 0)));
+  const MO = moneyOut(), open = S.tills.filter((t) => t.status === "open"), wait = O.filter((o) => o.served === false);
+  const today = R.f === ymd(new Date()), left = cooked().filter((m) => (m.posQty || 0) > 0 || (m.kitchenQty || 0) > 0);
+  const chk = [open.length ? `<span class="b warn">${open.length} till${open.length > 1 ? "s" : ""} still open: ${esc(open.map((t) => t.byName).join(", "))}</span>` : `<span class="b ok">All tills closed</span>`,
+    wait.length ? `<span class="b warn">${wait.length} paid order${wait.length > 1 ? "s" : ""} not marked collected: ${esc(wait.map((o) => "No. " + o.ticket).join(", "))}</span>` : "",
+    TC.some((t) => t.variance) ? `<span class="b bad">Till difference ${money(sum(TC, (t) => t.variance || 0))}</span>` : TC.length ? '<span class="b ok">Tills balanced</span>' : ""].filter(Boolean).join(" ");
+  return `<div class="card" id="eod"><div class="ph"><h2 class="sp" tabindex="-1">End-of-day report · ${esc(fDate(R.from))}</h2><button class="btn sm noprint" id="eod-p" type="button">Print this page</button></div>
+    <p class="mute" style="margin:.2rem 0 1rem">${esc(S.set?.name || "Savoria")} · ${esc(S.br === "all" ? "All branches" : brName(curB()))} · printed ${esc(fDT(new Date()))} by ${esc(byName())}</p>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:1rem">${chk}</div>
+    <div class="cols"><div>
+      ${tbl(["Sales", "#Orders", "#Amount"], OTYPES.map(([k, n]) => { const L = O.filter((o) => (o.type || "eatin") === k); return [n, L.length, money(sum(L, (o) => o.total))]; }).concat([["<b>Total sales</b>", `<b>${O.length}</b>`, `<b>${money(rev)}</b>`], ["Cancelled", V.length, money(sum(V, (o) => o.total))]]))}
+      <div style="margin-top:1rem">${tbl(["Money", "#From sales", "#Paid out", "#Net"], [["Cash", P.cash, MO.cash], ["POS", P.pos, MO.pos], ["Transfer", P.transfer, MO.transfer]].map(([k, a, b]) => [k, money(a), money(b), `<b>${money(a - b)}</b>`]))}</div>
+      <p class="hint" style="margin-top:.6rem">Paid out = purchases, expenses and debts paid today. Cash in the drawers should be the net cash plus the starting cash of each till.</p></div>
+    <div>${tbl(["Food", "#Cooked", "#Sold", "#Lost / missing", `#${today ? "Left now" : "At counter now"}`], recon.map((r) => [esc(r.m.name), r2(r.ck), r2(r.sd), r.w + r.ms > 0 ? `<span class="b warn">${r2(r.w + r.ms)}</span>` : 0, r2((r.m.posQty || 0) + (r.m.kitchenQty || 0))]), "No food cooked or sold.")}
+      ${today && left.length ? `<p class="hint" style="margin-top:.6rem">Count the food left at the counter before closing (Kitchen → Count food at counter) so tomorrow starts from the real figure.</p>` : ""}</div></div>
+    <div class="sigs"><span>Closed by: ______________________</span><span>Checked by (manager): ______________________</span></div></div>`;
+}
 
 /* =====================================================================
    CAMERA with optional AI object counting (runs on this device; nothing is uploaded)
@@ -2151,6 +2331,12 @@ function adminBuild() {
       <label>Address<input name="a" maxlength="100" value="${esc(P.address || "")}"></label><label>Phone<input name="p" maxlength="30" value="${esc(P.phone || "")}"></label>
       <label>Message at the bottom of receipts<input name="f" maxlength="120" value="${esc(P.footer || "")}"></label>
       <label style="display:flex;gap:.6rem;font-weight:400;align-items:flex-start"><input type="checkbox" name="b"${P.blockSales !== false ? " checked" : ""}> <span><b>Only allow selling what is at the counter.</b> Cooked food must be moved from the kitchen before it can be sold, and drinks must be in Inventory. Strongly recommended to stop theft.</span></label>
+      <fieldset style="border:0;display:grid;gap:.8rem;padding:0"><legend style="font-weight:600;margin-bottom:.3rem">Eat in, takeaway and delivery</legend>
+        <p class="hint" style="margin:0">Customers pay first at the counter. Each order gets a number (starting from 1 every morning) and the cashier picks Eat in, Takeaway or Delivery.</p>
+        <div class="grid2"><label>Takeaway pack charge (₦ per pack)<input name="pp" type="number" min="0" step="50" value="${esc(P.packPrice ?? "")}" placeholder="0 = free"></label>
+        <label>Pack stock item <span class="hint">(packs used come out of it)</span><select name="pi"><option value="">${esc(packItem()?.name ? "Automatic: " + packItem().name : "None")}</option>${S.inv.filter((i) => i.cat === "Packaging" && i.active !== false).map((i) => opt(i.id, i.name, i.id === P.packInv)).join("")}</select></label></div>
+        <label>Delivery fee for your own rider (₦)<input name="df" type="number" min="0" step="50" value="${esc(P.delivFee ?? "")}" placeholder="e.g. 1000"></label>
+        <label style="display:flex;gap:.6rem;font-weight:400;align-items:flex-start"><input type="checkbox" name="ho"${P.handover !== false ? " checked" : ""}> <span><b>Use the Waiting orders screen.</b> Paid orders wait there until staff press Ready (the number is called out) and Collected. Untick if food is always handed over at the till.</span></label></fieldset>
       <fieldset style="border:0;display:grid;gap:.6rem"><legend style="font-weight:600;margin-bottom:.3rem">Signature on the receipt stamp</legend>
         <div class="sigbox"><img id="sg-i" alt="Current signature" src="${esc(P.signature || SIG)}"></div>
         <label>Upload a new signature <span class="hint">(photo of a signature in dark ink on white paper)</span><input type="file" id="sg-f" accept="image/*"></label>
@@ -2165,7 +2351,8 @@ function adminBuild() {
     $("#bk").onclick = backup;
     $("#rs").onsubmit = async (e) => {
       e.preventDefault(); const f = e.target; if (!f.n.value.trim()) return (f.querySelector(".err").textContent = "Enter the restaurant name.");
-      const bt = writeBatch(db); bt.update(doc(db, "settings", "main"), { name: f.n.value.trim(), address: f.a.value.trim(), phone: f.p.value.trim(), footer: f.f.value.trim(), blockSales: f.b.checked, signature: sig, idleMins: +f.idle.value });
+      const bt = writeBatch(db); bt.update(doc(db, "settings", "main"), { name: f.n.value.trim(), address: f.a.value.trim(), phone: f.p.value.trim(), footer: f.f.value.trim(), blockSales: f.b.checked, signature: sig, idleMins: +f.idle.value,
+        packPrice: Math.max(0, Math.round(num(f.pp.value))), packInv: f.pi.value, delivFee: Math.max(0, Math.round(num(f.df.value))), handover: f.ho.checked });
       lg(bt, "Changed restaurant details", f.b.checked ? "Sell-only-what-is-at-counter ON" : "Sell-only-what-is-at-counter OFF");
       try { await commit(bt); toast("Details saved"); } catch (x) { f.querySelector(".err").textContent = x.message; }
     };

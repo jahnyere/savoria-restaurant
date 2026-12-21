@@ -73,7 +73,13 @@ service cloud.firestore {
                         && request.resource.data.pay.cash + request.resource.data.pay.pos + request.resource.data.pay.transfer == resource.data.total
                         && request.resource.data.fixes.size() == resource.data.get('fixes', []).size() + 1
                         && (isOwner() || (resource.data.by != request.auth.uid && resource.data.get('tillId', '') != ''
-                            && get(/databases/$(database)/documents/tills/$(resource.data.tillId)).data.status == 'open')));
+                            && get(/databases/$(database)/documents/tills/$(resource.data.tillId)).data.status == 'open')))
+      // Waiting orders: mark a paid order Ready (number called) and then Collected. Nothing else about the sale can change.
+                    || ((can('sales') || can('counter')) && resource.data.status == 'done' && request.resource.data.status == 'done'
+                        && resource.data.get('served', true) == false
+                        && only(['ready', 'readyAt', 'readyBy', 'served', 'servedAt', 'servedBy', 'servedByName'])
+                        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['readyBy']) || request.resource.data.readyBy == request.auth.uid)
+                        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['servedBy']) || request.resource.data.servedBy == request.auth.uid));
       allow delete: if false;
     }
 
